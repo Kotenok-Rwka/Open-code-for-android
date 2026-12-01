@@ -11,13 +11,30 @@ class OpenCodeInstallTest {
 
     @Test
     fun downloadsPackageTarballDirectlyFromRegistry() {
-        assertTrue(cmd.contains("curl -fL --retry 3"))
+        assertTrue(cmd.contains("curl -fL --connect-timeout 20 --max-time 240"))
         assertTrue(cmd.contains("/-/\$P-\$V.tgz"))
         assertTrue(cmd.contains("tar -xzf"))
         assertTrue(cmd.contains("package/bin/opencode"))
         assertTrue(cmd.contains("chmod 755 " + OpenCodeInstall.LINK_DIR + "/opencode"))
         assertTrue(cmd.contains("https://registry.npmjs.org"))
         assertTrue(cmd.contains("https://registry.npmmirror.com"))
+    }
+
+    @Test
+    fun downloadHasTotalTimeoutAndResumesFromBreak() {
+        // без общего таймаута зависшее соединение висело вечно и скрипт не доходил до второго зеркала
+        assertTrue(cmd.contains("--max-time 240"))
+        assertTrue(cmd.contains("--speed-limit 1024 --speed-time 45"))
+        // недокачанный файл продолжается, а не скачивается заново
+        assertTrue(cmd.contains("-C -"))
+        assertTrue(cmd.contains("с места обрыва"))
+        // и после исчерпания попыток всё равно уходим на другое зеркало
+        assertTrue(cmd.contains("Не скачалось"))
+    }
+
+    @Test
+    fun versionRequestToleratesSlowNetwork() {
+        assertTrue(cmd.contains("curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 90"))
     }
 
     @Test

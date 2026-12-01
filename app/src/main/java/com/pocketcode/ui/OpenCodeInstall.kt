@@ -12,7 +12,9 @@ package com.pocketcode.ui
  * 3. Стирает остатки прошлых неудачных установок (они занимали сотни МБ и ломали npm).
  * 4. Узнаёт последнюю версию в реестре (при сбое берёт [FALLBACK_VERSION]), скачивает архив, проверяет
  *    контрольную сумму и gzip, достаёт bin/opencode, кладёт в [linkDir] и проверяет `opencode --version`.
- *    Источников два: registry.npmjs.org и зеркало registry.npmmirror.com.
+ *    Источников два: registry.npmjs.org и зеркало registry.npmmirror.com. У каждой попытки загрузки есть
+ *    общий таймаут и порог скорости: зависшее соединение обрывается, а следующая попытка докачивает файл
+ *    с места обрыва (`curl -C -`), поэтому медленная мобильная сеть не подвешивает установку навсегда.
  * 5. Если не вышло, пробует старый способ через npm (уже после очистки остатков).
  * 6. В конце печатает «код установки: 0» или «код установки: 1» (по этой строке работает «Начать бесплатно»).
  */
@@ -60,12 +62,17 @@ OK=0
 for B in https://registry.npmjs.org https://registry.npmmirror.com; do
   echo "Источник: §B"
   rm -rf /tmp/oc-dl; mkdir -p /tmp/oc-dl
-  J=§(curl -fsSL --retry 2 --connect-timeout 20 --max-time 40 "§B/§P/latest" 2>/dev/null)
+  J=§(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 90 "§B/§P/latest" 2>/dev/null)
   V=§(echo "§J" | grep -o '"version": *"[^"]*"' | head -n 1 | cut -d'"' -f4)
   S=§(echo "§J" | grep -o '"shasum": *"[0-9a-f]*"' | head -n 1 | cut -d'"' -f4)
   [ -n "§V" ] || { V=@FALLBACK@; S=''; }
   echo "Скачиваю §P §V"
-  curl -fL --retry 3 --connect-timeout 30 "§B/§P/-/§P-§V.tgz" -o /tmp/oc-dl/oc.tgz || { echo "Не скачалось с §B"; continue; }
+  GOT=0
+  for N in 1 2 3 4; do
+    if curl -fL --connect-timeout 20 --max-time 240 --speed-limit 1024 --speed-time 45 -C - "§B/§P/-/§P-§V.tgz" -o /tmp/oc-dl/oc.tgz; then GOT=1; break; fi
+    echo "Загрузка оборвалась (попытка §N), качаю дальше с места обрыва"
+  done
+  if [ "§GOT" != 1 ]; then echo "Не скачалось с §B"; continue; fi
   if [ -n "§S" ] && [ "§(sha1sum /tmp/oc-dl/oc.tgz | cut -d' ' -f1)" != "§S" ]; then echo "Файл скачался с ошибкой (контрольная сумма не совпала), пробую другой источник"; continue; fi
   gzip -t /tmp/oc-dl/oc.tgz 2>/dev/null || { echo "Архив повреждён, пробую другой источник"; continue; }
   tar -xzf /tmp/oc-dl/oc.tgz -C /tmp/oc-dl 2>&1 | tail -n 3
