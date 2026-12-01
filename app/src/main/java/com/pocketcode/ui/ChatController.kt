@@ -5707,6 +5707,8 @@ class ChatController(
                 var liveItem: UiItem.Notice? = null
                 var readerJob: kotlinx.coroutines.Job? = null
                 var permHold = false
+                var gotOutput = false
+                var startStalled = false
                 // Показываем РЕАЛЬНОЕ состояние: что делает нейронка прямо сейчас.
                 // Раньше здесь висел таймер «молчит 20 с / зависла», который пугал пользователя,
                 // хотя модель спокойно думала или ждала ответа сервера после 429.
@@ -5720,7 +5722,12 @@ class ChatController(
                             liveStage.startsWith("думает") -> "🧠"
                             else -> "⏳"
                         }
-                        val tail = if (liveDetail.isNotBlank()) " · " + liveDetail.take(70) else ""
+                        if (!gotOutput && idle >= OcStartWatch.KILL_SEC) {
+                            startStalled = true
+                            p.destroyForcibly()
+                            break
+                        }
+                        val tail = OcStartWatch.liveTail(gotOutput, idle, liveDetail)
                         val n = UiItem.Notice("$icon [$currentProject] $liveStage · $idle с$tail")
                         if (rumbleConfig.enabled && rumbleConfig.inChat) {
                             when {
@@ -5743,6 +5750,7 @@ class ChatController(
                         val line = br.readLine() ?: break
                         val clean = Secrets.mask(ansi.replace(line, "").substringAfterLast('\r'))
                         lastOut = System.currentTimeMillis()
+                        gotOutput = true
                         liveItem?.let { old -> withContext(Dispatchers.Main) { items.removeAll { it === old } }; liveItem = null }
                         if (clean.isBlank() && buf.isEmpty()) continue
                         buf.append(clean).append('\n')
@@ -5788,6 +5796,13 @@ class ChatController(
                     liveItem?.let { old -> withContext(Dispatchers.Main) { items.removeAll { it === old } } }
                 }
                 val code = withContext(Dispatchers.IO) { p.waitFor() }
+                if (startStalled) {
+                    if (placeholder && idx < items.size && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
+                    lastRunFailed = true
+                    ocLogAdd("ошибка", code, runStart)
+                    items += UiItem.Error(OcStartWatch.stalledMessage())
+                    return@launch
+                }
                 if (placeholder && cards && idx < items.size && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
                 setOcContinue(true)
                 if (code == 0 && !permHold && !ocCompact && !ocFreshEach && ocSessionId == null) captureOcSession()
