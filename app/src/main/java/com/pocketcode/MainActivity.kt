@@ -80,7 +80,7 @@ import com.pocketcode.ui.ProjectsScreen
 import com.pocketcode.ui.SessionsScreen
 import com.pocketcode.ui.SettingsScreen
 
-private enum class Screen { CHAT, AUTOSYNC, TOOLS, APPEARANCE, HOWAI, LIVE, RUMBLE, STORAGE, USAGE, CONNECTIONS, LOCALMODELS, AGENTS, WIDGETS, MODELROLES, SETTINGS, SESSIONS, PROJECTS, FILES, DEVICES, PLUGINS, DIAG, COMPARE, CONTEXT, TERMINAL, GIT, OCSESSIONS, REMOTE, DIFF, SEARCH, HUB_PROJECT, HUB_AGENT, HUB_MORE, FIND, ROOT, PHONE, OCSETTINGS, MODELS, LINUX, UPDATE, BACKUP, VIDEO, LANGUAGE, SMART, LEARN, ASSISTANT, HOST, TOON, SUPPORT, REMINDERS, SECURITYCENTER, ACCOUNTS, FEATURES, PROJTOOLS }
+private enum class Screen { CHAT, AUTOSYNC, TOOLS, APPEARANCE, HOWAI, LIVE, RUMBLE, STORAGE, USAGE, CONNECTIONS, LOCALMODELS, AGENTS, WIDGETS, MODELROLES, SETTINGS, SESSIONS, PROJECTS, FILES, DEVICES, PLUGINS, DIAG, COMPARE, CONTEXT, TERMINAL, GIT, OCSESSIONS, REMOTE, DIFF, SEARCH, HUB_PROJECT, HUB_AGENT, HUB_MORE, FIND, ROOT, PHONE, OCSETTINGS, MODELS, LINUX, UPDATE, BACKUP, VIDEO, LANGUAGE, SMART, LEARN, ASSISTANT, HOST, TOON, SUPPORT, REMINDERS, SECURITYCENTER, ACCOUNTS, FEATURES, PROJTOOLS, UBUNTUPC }
 
 class MainActivity : ComponentActivity() {
     private val controller: ChatController
@@ -375,6 +375,7 @@ class MainActivity : ComponentActivity() {
                                 com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Key, "Аккаунты сервисов", "ChatGPT, Claude, Gemini — подключение по токену") { openFrom(Screen.HUB_MORE, Screen.ACCOUNTS) },
                                 com.pocketcode.ui.hubHeader("Продвинутым"),
                                 com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Sparkles, "Умные функции", "Авто-режим, предохранитель, корзина, автовыбор модели, карта проекта", if (pocketApp.controller.rootAuto) "авто вкл" else null) { openFrom(Screen.HUB_MORE, Screen.SMART) },
+                                com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Terminal, "Ubuntu как компьютер", "Ubuntu на телефоне: ставь программы одной кнопкой, работай в терминале") { openFrom(Screen.HUB_MORE, Screen.UBUNTUPC) },
                                 com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Terminal, "Среда Linux", "Установка мини-Linux, python, git, node", if (!pocketApp.controller.linuxInstalled && pocketApp.controller.linuxSupported) "не установлен" else null) { openFrom(Screen.HUB_MORE, Screen.LINUX) },
                                 com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Grid, "Локальные панели", "Веб-панели Desktop, LM Studio, Ollama") { openFrom(Screen.HUB_MORE, Screen.WIDGETS) },
                                 com.pocketcode.ui.hubHeader("Приложение"),
@@ -766,7 +767,16 @@ class MainActivity : ComponentActivity() {
                     }
                     Screen.LINUX -> {
                         BackHandler { screen = backTo }
-                        com.pocketcode.ui.LinuxScreen(pocketApp.controller, onBack = { screen = backTo })
+                        com.pocketcode.ui.LinuxScreen(pocketApp.controller, onBack = { screen = backTo }, onOpenUbuntu = { openFrom(Screen.LINUX, Screen.UBUNTUPC) })
+                    }
+                    Screen.UBUNTUPC -> {
+                        BackHandler { screen = backTo }
+                        com.pocketcode.ui.UbuntuPcScreen(
+                            pocketApp.controller,
+                            onBack = { screen = backTo },
+                            onOpenLinux = { openFrom(Screen.UBUNTUPC, Screen.LINUX) },
+                            onOpenTerminal = { openFrom(Screen.UBUNTUPC, Screen.TERMINAL) },
+                        )
                     }
                     Screen.UPDATE -> {
                         BackHandler { screen = backTo }
