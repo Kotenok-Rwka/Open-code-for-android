@@ -260,7 +260,12 @@ fun AssistScreen(onBack: () -> Unit) {
                                     voiceBusy = true
                                     voiceNote = ""
                                     try {
-                                        val apk = AssistVoices.download(ctx, voice, abi) { done, total ->
+                                        val apk = AssistVoices.download(
+                                            ctx,
+                                            voice,
+                                            abi,
+                                            onRetry = { attempt, reason -> voiceNote = "Связь оборвалась ($reason), докачиваю: попытка $attempt из ${com.pocketcode.ResumableDownload.MAX_ATTEMPTS}…" },
+                                        ) { done, total ->
                                             voiceNote = "Скачано ${if (total > 0) done * 100 / total else 0}%"
                                         }
                                         voiceNote = AssistVoices.install(ctx, apk)

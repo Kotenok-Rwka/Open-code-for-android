@@ -85,37 +85,26 @@ class Updater(private val context: Context) {
     }
 
     suspend fun download(info: UpdateInfo, token: String, onProgress: (String) -> Unit): File = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "updates").apply {
-            deleteRecursively()
-            mkdirs()
-        }
+        val dir = File(context.cacheDir, "updates")
         val target = File(dir, "PocketCode-${info.build}.apk")
-        val req = Request.Builder()
-            .url(info.assetUrl)
-            .header("Accept", "application/octet-stream")
-            .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("Не удалось скачать (код ${resp.code})")
-            val body = resp.body ?: error("Пустой ответ")
-            val total = body.contentLength().takeIf { it > 0 } ?: info.size
-            var done = 0L
-            var shown = 0L
-            body.byteStream().use { input ->
-                target.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        if (done - shown > 1024 * 1024) {
-                            shown = done
-                            onProgress("Скачиваю: ${formatSize(done)}" + if (total > 0) " из ${formatSize(total)}" else "")
-                        }
-                    }
-                }
-            }
+        // недокачанный в прошлый раз файл этой же версии не стираем — загрузка продолжится с места обрыва
+        ResumableDownload.prepareDir(dir, target)
+        ResumableDownload.fetch(
+            client,
+            {
+                Request.Builder()
+                    .url(info.assetUrl)
+                    .header("Accept", "application/octet-stream")
+                    .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
+            },
+            target,
+            info.size,
+            onProgress = { done, total -> onProgress("Скачиваю: ${formatSize(done)}" + if (total > 0) " из ${formatSize(total)}" else "") },
+            onRetry = { attempt, reason -> onProgress("Связь оборвалась ($reason), докачиваю: попытка $attempt из ${ResumableDownload.MAX_ATTEMPTS}…") },
+        )
+        if (info.size > 0 && target.length() != info.size) {
+            target.delete()
+            error("Файл скачался не полностью, нажми ещё раз")
         }
         target
     }

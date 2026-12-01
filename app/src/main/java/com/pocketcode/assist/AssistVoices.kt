@@ -3,6 +3,7 @@ package com.pocketcode.assist
 import android.content.Context
 import android.content.Intent
 import android.speech.tts.TextToSpeech
+import com.pocketcode.ResumableDownload
 import com.pocketcode.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,39 +73,25 @@ object AssistVoices {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    /** Скачивает APK голоса в кэш (папка, которую знает FileProvider). Прогресс — в байтах. Ошибки — исключением. */
-    suspend fun download(ctx: Context, v: Voice, abi: String, onProgress: (Long, Long) -> Unit): File = withContext(Dispatchers.IO) {
-        val dir = File(ctx.cacheDir, "updates").apply {
-            deleteRecursively()
-            mkdirs()
-        }
+    /**
+     * Скачивает APK голоса в кэш (папка, которую знает FileProvider). Прогресс — в байтах. Ошибки — исключением.
+     * Оборвавшаяся загрузка продолжается с места обрыва, зависшее соединение рвётся и повторяется.
+     */
+    suspend fun download(
+        ctx: Context,
+        v: Voice,
+        abi: String,
+        onRetry: (Int, String) -> Unit = { _, _ -> },
+        onProgress: (Long, Long) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        val dir = File(ctx.cacheDir, "updates")
         val target = File(dir, fileName(v, abi))
         val expected = expectedBytes(v, abi)
-        client.newCall(Request.Builder().url(url(v, abi)).build()).execute().use { resp ->
-            if (!resp.isSuccessful) error("Не удалось скачать (код ${resp.code})")
-            val body = resp.body ?: error("Пустой ответ")
-            val total = body.contentLength().takeIf { it > 0 } ?: expected
-            var done = 0L
-            var shown = 0L
-            body.byteStream().use { input ->
-                target.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        if (done - shown > 1024 * 1024) {
-                            shown = done
-                            onProgress(done, total)
-                        }
-                    }
-                }
-            }
-            if (!sizeMatches(done, expected)) {
-                target.delete()
-                error("Файл скачался не полностью")
-            }
+        ResumableDownload.prepareDir(dir, target)
+        ResumableDownload.fetch(client, { Request.Builder().url(url(v, abi)) }, target, expected, onProgress, onRetry)
+        if (!sizeMatches(target.length(), expected)) {
+            target.delete()
+            error("Файл скачался не полностью, нажми ещё раз")
         }
         target
     }

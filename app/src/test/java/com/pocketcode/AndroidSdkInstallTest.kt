@@ -44,6 +44,15 @@ class AndroidSdkInstallTest {
     }
 
     @Test
+    fun cmdlineToolsDownloadResumesAndHasTimeout() {
+        // раньше curl без общего таймаута висел вечно на просевшей сети
+        assertTrue(cmd.contains("--max-time 300 --speed-limit 1024 --speed-time 45 -C -"))
+        assertTrue(cmd.contains("с места обрыва"))
+        assertTrue(cmd.contains("unzip -tq /tmp/clt.zip"))
+        assertTrue(cmd.contains("Платформа не скачалась"))
+    }
+
+    @Test
     fun placeholdersAreReplaced() {
         assertFalse(cmd.contains("§"))
         assertFalse(Regex("@[A-Z0-9]+@").containsMatchIn(cmd))

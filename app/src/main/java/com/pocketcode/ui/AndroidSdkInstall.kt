@@ -68,9 +68,17 @@ export ANDROID_HOME=§SDK ANDROID_SDK_ROOT=§SDK
 mkdir -p §SDK/cmdline-tools
 if [ ! -x §SDK/cmdline-tools/latest/bin/sdkmanager ]; then
   echo "Скачиваю командные инструменты Android SDK"
-  rm -rf /tmp/clt /tmp/clt.zip
-  curl -fL --retry 3 --connect-timeout 30 "@URL@" -o /tmp/clt.zip || { echo "Не скачалось с dl.google.com. Включи VPN и повтори."; echo "код установки SDK: 1"; exit 1; }
-  unzip -q /tmp/clt.zip -d /tmp/clt || { echo "Архив повреждён, повтори."; echo "код установки SDK: 1"; exit 1; }
+  rm -rf /tmp/clt
+  GOT=0
+  # архив, целиком скачанный в прошлый раз, не качаем заново; недокачанный продолжаем с места обрыва
+  [ -f /tmp/clt.zip ] && unzip -tq /tmp/clt.zip >/dev/null 2>&1 && GOT=1
+  [ "§GOT" = 1 ] || for N in 1 2 3 4 5 6; do
+    if curl -fL --connect-timeout 20 --max-time 300 --speed-limit 1024 --speed-time 45 -C - "@URL@" -o /tmp/clt.zip; then GOT=1; break; fi
+    echo "Загрузка оборвалась (попытка §N из 6), качаю дальше с места обрыва"
+    sleep 3
+  done
+  if [ "§GOT" != 1 ]; then echo "Не скачалось с dl.google.com за 6 попыток. Проверь интернет (при блокировках включи VPN) и повтори."; echo "код установки SDK: 1"; exit 1; fi
+  unzip -q /tmp/clt.zip -d /tmp/clt || { rm -f /tmp/clt.zip; echo "Архив повреждён, повтори."; echo "код установки SDK: 1"; exit 1; }
   mkdir -p §SDK/cmdline-tools/latest
   cp -r /tmp/clt/cmdline-tools/. §SDK/cmdline-tools/latest/
   rm -rf /tmp/clt /tmp/clt.zip
@@ -79,7 +87,12 @@ SM=§SDK/cmdline-tools/latest/bin/sdkmanager
 echo "Принимаю лицензии"
 yes | §SM --sdk_root=§SDK --licenses >/dev/null 2>&1
 echo "Ставлю платформу и build-tools"
-§SM --sdk_root=§SDK "@PLATFORM@" "@BUILDTOOLS@" 2>&1 | tail -n 4
+for N in 1 2 3; do
+  §SM --sdk_root=§SDK "@PLATFORM@" "@BUILDTOOLS@" 2>&1 | tail -n 4
+  [ -d §SDK/platforms ] && [ -n "§(ls §SDK/platforms 2>/dev/null)" ] && break
+  echo "Платформа не скачалась (попытка §N из 3), пробую ещё раз"
+  sleep 3
+done
 if [ ! -d §SDK/platforms ] || [ -z "§(ls §SDK/platforms 2>/dev/null)" ]; then
   echo "Платформа Android не установилась. Проверь интернет и повтори."
   echo "код установки SDK: 1"
