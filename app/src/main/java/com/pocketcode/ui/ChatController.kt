@@ -5800,7 +5800,8 @@ class ChatController(
                     if (placeholder && idx < items.size && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
                     lastRunFailed = true
                     ocLogAdd("ошибка", code, runStart)
-                    items += UiItem.Error(OcStartWatch.stalledMessage())
+                    val diag = runCatching { withContext(Dispatchers.IO) { linuxShell.run(proxyEnv() + OcStartWatch.DIAG_SCRIPT, workspace.root, 60) } }.getOrDefault("")
+                    items += UiItem.Error(OcStartWatch.stalledMessage(OcStartWatch.findings(Secrets.mask(diag))))
                     return@launch
                 }
                 if (placeholder && cards && idx < items.size && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
