@@ -1,7 +1,8 @@
 package com.pocketcode.ui
 
 /**
- * Команда установки официального OpenCode внутри Linux (Alpine + proot). Одна и та же для чата и для терминала.
+ * Команда установки официального OpenCode внутри Linux (Alpine или Ubuntu + proot). Одна и та же для чата и для терминала.
+ * В Alpine ставится musl-сборка (apk), в Ubuntu glibc-сборка (apt): musl-бинарник в Ubuntu не запускается («not found»).
  *
  * Главный путь: берём готовый бинарник прямо из архива пакета opencode-linux-<arch>-musl, без `npm install -g`.
  * Через npm в proot получались битые установки: переименование папки падало с ENOTEMPTY, а скопированный
@@ -32,18 +33,30 @@ object OpenCodeInstall {
     private val SCRIPT = """
 echo "Установка OpenCode"
 M=''
-for p in curl ca-certificates libgcc libstdc++ gcompat git nodejs npm; do apk info -e §p >/dev/null 2>&1 || M="§M §p"; done
-if [ -n "§M" ]; then
-  echo "Ставлю:§M"
-  apk add --no-cache §M 2>&1 | tail -n 3
-  for p in §M; do apk info -e §p >/dev/null 2>&1 || apk add --no-cache §p 2>&1 | tail -n 2; done
+if command -v apt-get >/dev/null 2>&1; then
+  # Ubuntu: системная libc glibc, поэтому нужна glibc-сборка OpenCode и пакеты через apt
+  D=ubuntu
+  for p in curl ca-certificates git; do dpkg -s §p >/dev/null 2>&1 || M="§M §p"; done
+  if [ -n "§M" ]; then
+    echo "Ставлю:§M"
+    apt-get update 2>&1 | tail -n 2
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends §M 2>&1 | tail -n 3
+  fi
+else
+  D=alpine
+  for p in curl ca-certificates libgcc libstdc++ gcompat git nodejs npm; do apk info -e §p >/dev/null 2>&1 || M="§M §p"; done
+  if [ -n "§M" ]; then
+    echo "Ставлю:§M"
+    apk add --no-cache §M 2>&1 | tail -n 3
+    for p in §M; do apk info -e §p >/dev/null 2>&1 || apk add --no-cache §p 2>&1 | tail -n 2; done
+  fi
 fi
 case "§(uname -m)" in
   aarch64|arm64) A=arm64;;
   x86_64|amd64) A=x64;;
   *) echo "Архитектура §(uname -m) не поддерживается OpenCode."; echo "код установки: 1"; exit 1;;
 esac
-P=opencode-linux-§A-musl
+if [ "§D" = ubuntu ]; then LIBC=glibc; P=opencode-linux-§A; else LIBC=musl; P=opencode-linux-§A-musl; fi
 if @LINK@/opencode --version >/dev/null 2>&1; then
   echo "OpenCode уже установлен: §(@LINK@/opencode --version 2>&1 | head -n 1)"
   echo "код установки: 0"
@@ -90,10 +103,12 @@ for B in https://registry.npmjs.org https://registry.npmmirror.com; do
   cp @LINK@/opencode @LINK@/opencode.new && mv -f @LINK@/opencode.new @LINK@/opencode && chmod 755 @LINK@/opencode
   if @LINK@/opencode --version >/dev/null 2>&1; then OK=1; break; fi
 done
-if [ "§OK" != 1 ]; then
+if [ "§OK" != 1 ] && ! command -v npm >/dev/null 2>&1; then
+  echo "Прямая загрузка не сработала, а npm в этой системе не установлен (apt-get install -y nodejs npm)."
+elif [ "§OK" != 1 ]; then
   echo "Прямая загрузка не сработала, пробую через npm"
   rm -rf "§R"/opencode-ai "§R"/.opencode-* "§R"/opencode-linux-* @LINK@/opencode 2>/dev/null
-  npm install -g --force --foreground-scripts --os=linux --cpu=§A --libc=musl opencode-ai §P > /tmp/oc-install.log 2>&1
+  npm install -g --force --foreground-scripts --os=linux --cpu=§A --libc=§LIBC opencode-ai §P > /tmp/oc-install.log 2>&1
   echo "npm, код: §?"
   tail -n 8 /tmp/oc-install.log
   chmod -R a+rX "§R"/opencode* 2>/dev/null

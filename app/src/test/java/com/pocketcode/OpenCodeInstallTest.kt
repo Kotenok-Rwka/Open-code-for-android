@@ -83,7 +83,7 @@ class OpenCodeInstallTest {
 
     @Test
     fun hasNpmFallbackWithExplicitPlatform() {
-        assertTrue(cmd.contains("npm install -g --force --foreground-scripts --os=linux --cpu=\$A --libc=musl opencode-ai \$P"))
+        assertTrue(cmd.contains("npm install -g --force --foreground-scripts --os=linux --cpu=\$A --libc=\$LIBC opencode-ai \$P"))
         assertTrue(cmd.contains("opencode.exe"))
     }
 
@@ -114,5 +114,22 @@ class OpenCodeInstallTest {
         val p = try { ProcessBuilder("sh", "-n", "-c", cmd).redirectErrorStream(true).start() } catch (e: Exception) { return }
         val out = p.inputStream.bufferedReader().readText()
         assertEquals(out, 0, p.waitFor())
+    }
+
+    @Test
+    fun ubuntuUsesGlibcBuildAndApt() {
+        // раньше в Ubuntu ставилась musl-сборка и пакеты apk: бинарник не запускался («not found»)
+        val cmd = OpenCodeInstall.command()
+        assertTrue(cmd.contains("command -v apt-get"))
+        assertTrue(cmd.contains("LIBC=glibc; P=opencode-linux-\$A;"))
+        assertTrue(cmd.contains("apt-get install -y --no-install-recommends"))
+        assertTrue(cmd.contains("dpkg -s"))
+        assertTrue(cmd.indexOf("apt-get update") < cmd.indexOf("apt-get install"))
+    }
+
+    @Test
+    fun scriptSyntaxIsValid() {
+        val p = try { ProcessBuilder("sh", "-n", "-c", OpenCodeInstall.command()).redirectErrorStream(true).start() } catch (e: Exception) { return }
+        assertEquals(p.inputStream.bufferedReader().readText(), 0, p.waitFor())
     }
 }
