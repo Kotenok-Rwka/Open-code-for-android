@@ -49,7 +49,7 @@ private fun Page(title: String, onBack: () -> Unit, content: @Composable () -> U
 
 /** Среда Linux: установка, переключение bash, пакеты. Установка идёт в фоне, с экрана можно выйти. */
 @Composable
-fun LinuxScreen(vm: ChatController, onBack: () -> Unit, onOpenUbuntu: () -> Unit = {}) = Page("Среда Linux", onBack) {
+fun LinuxScreen(vm: ChatController, onBack: () -> Unit) = Page("Среда Linux", onBack) {
     if (!vm.linuxSupported) {
         Text("На этом телефоне Linux-среда недоступна (нужен 64- или 32-битный ARM).", style = MaterialTheme.typography.bodyMedium)
         return@Page
@@ -121,9 +121,6 @@ fun LinuxScreen(vm: ChatController, onBack: () -> Unit, onOpenUbuntu: () -> Unit
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Установить CodeGraph, Caveman, 9Router") }
         Text("Caveman уже встроен в приложение (короткие ответы и 5 навыков); кнопка готовит файлы в Linux, CodeGraph индексирует код через инструмент codegraph, а адрес 9Router задаётся на экране «Роли моделей».", style = MaterialTheme.typography.bodySmall)
-        if (vm.rootFsChoice == com.pocketcode.linux.RootFsChoice.UBUNTU.name && vm.installedRootFs == com.pocketcode.linux.RootFsChoice.UBUNTU.name) {
-            Button(onClick = onOpenUbuntu, modifier = Modifier.fillMaxWidth()) { Text("Ubuntu как компьютер: программы и терминал") }
-        }
         TextButton(onClick = { vm.removeLinux() }, enabled = !vm.linuxBusy && !vm.running) { Text("Удалить Linux") }
     }
     vm.linuxStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
