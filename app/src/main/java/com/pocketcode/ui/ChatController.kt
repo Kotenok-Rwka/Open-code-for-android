@@ -912,8 +912,13 @@ class ChatController(
                 }
                 if (!linuxEnabled) chooseLinuxShell(true)
                 freeStartMsg = "Шаг 2 из 3: ставлю OpenCode, это несколько минут. Ход установки виден в Терминале."
-                termRun(OpenCodeInstall.command(), 900)
-                while (termBusy) delay(500)
+                termRun(OpenCodeInstall.command(), 1800)
+                while (termBusy) {
+                    // Показываем последнюю строку установки: иначе карточка молчит и кажется, что всё зависло
+                    val line = term.lastOrNull()?.out?.lines()?.lastOrNull { it.isNotBlank() }
+                    if (!line.isNullOrBlank()) freeStartMsg = "Шаг 2 из 3: OpenCode: " + line.trim().take(120)
+                    delay(500)
+                }
                 val out = term.lastOrNull()?.out.orEmpty()
                 if (!out.contains("код установки: 0") || term.lastOrNull()?.code != 0) error("OpenCode не установился. Последний вывод:\n" + out.takeLast(500))
                 freeStartMsg = "Шаг 3 из 3: включаю режим OpenCode"

@@ -1,138 +1,241 @@
 package com.pocketcode.ui
 
 /**
- * Команда установки официального OpenCode внутри Linux (Alpine или Ubuntu + proot). Одна и та же для чата и для терминала.
- * В Alpine ставится musl-сборка (apk), в Ubuntu glibc-сборка (apt): musl-бинарник в Ubuntu не запускается («not found»).
+ * Установка официального OpenCode 1.x внутри Linux (встроенный Alpine и Ubuntu) одной командой.
+ * Одна и та же команда для чата и терминала.
  *
- * Главный путь: берём готовый бинарник прямо из архива пакета opencode-linux-<arch>-musl, без `npm install -g`.
- * Через npm в proot получались битые установки: переименование папки падало с ENOTEMPTY, а скопированный
- * бинарник не запускался («The download or copy was probably interrupted»). Прямая загрузка этих проблем не имеет.
+ * Почему так:
+ * - OpenCode 1 ставится готовым бинарником из пакета opencode-linux-<arch>[-baseline][-musl].
+ *   npm/node для установки больше не нужны: раньше `npm install -g` в proot падал с ENOTEMPTY
+ *   и оставлял нерабочий бинарник.
+ * - Сборка выбирается по libc: Alpine — musl, Ubuntu/Debian — glibc (musl-бинарник в glibc не запускается).
+ *   Для x64 без AVX2 (эмуляторы, старые CPU) берётся baseline-сборка, иначе процесс падает по SIGILL.
+ * - Берётся только OpenCode 1.x: npm `latest` и GitHub могут отдать OpenCode 2, а приложение
+ *   работает с командами и сессиями первой версии.
  *
- * 1. Доставляет системные библиотеки и curl, проверяет свободное место (нужно около 300 МБ).
- * 2. Если opencode уже запускается, ничего не трогает.
- * 3. Стирает остатки прошлых неудачных установок (они занимали сотни МБ и ломали npm).
- * 4. Узнаёт последнюю версию в реестре (при сбое берёт [FALLBACK_VERSION]), скачивает архив, проверяет
- *    контрольную сумму и gzip, достаёт bin/opencode, кладёт в [linkDir] и проверяет `opencode --version`.
- *    Источников два: registry.npmjs.org и зеркало registry.npmmirror.com. У каждой попытки загрузки есть
- *    общий таймаут и порог скорости: зависшее соединение обрывается, а следующая попытка докачивает файл
- *    с места обрыва (`curl -C -`), поэтому медленная мобильная сеть не подвешивает установку навсегда.
- * 5. Если не вышло, пробует старый способ через npm (уже после очистки остатков).
- * 6. В конце печатает «код установки: 0» или «код установки: 1» (по этой строке работает «Начать бесплатно»).
+ * Шаги: архитектура и libc → свободное место → проверка прошлой установки → системные пакеты
+ * (apt с таймаутами и без рекомендаций, либо apk) → загрузка с докачкой, проверкой sha1 и gzip
+ * → атомарная замена бинарника → проверка `opencode --version`.
+ *
+ * В конце печатается «код установки: 0» или «код установки: 1» (по этой строке работает
+ * «Начать бесплатно»). Если OpenCode 1.x уже работает, установка ничего не трогает.
  */
 object OpenCodeInstall {
     /** Папка из PATH внутри Linux, куда кладётся opencode. */
     const val LINK_DIR = "/usr/local/bin"
 
-    /** Версия на случай, если реестр не отдал номер последней. */
+    /** Версия на случай, если реестр и GitHub не отдали номер последней 1.x. */
     const val FALLBACK_VERSION = "1.19.6"
 
-    /** Минимум свободного места в КБ: архив около 60 МБ плюс распакованный бинарник около 160 МБ. */
-    const val MIN_FREE_KB = 300000
+    /**
+     * Минимум свободного места в КБ. Архив ≈76 МБ, распакованный бинарник ≈206 МБ;
+     * извлекаем сразу на место, поэтому пик ≈283 МБ и остаётся запас на журналы и apt.
+     */
+    const val MIN_FREE_KB = 400000
 
     // В тексте скрипта вместо знака доллара стоит «§», чтобы не экранировать его в каждой строке.
     private val SCRIPT = """
-echo "Установка OpenCode"
-M=''
-if command -v apt-get >/dev/null 2>&1; then
-  # Ubuntu: системная libc glibc, поэтому нужна glibc-сборка OpenCode и пакеты через apt
-  D=ubuntu
-  for p in curl ca-certificates git; do dpkg -s §p >/dev/null 2>&1 || M="§M §p"; done
-  if [ -n "§M" ]; then
-    echo "Ставлю:§M"
-    apt-get update 2>&1 | tail -n 2
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends §M 2>&1 | tail -n 3
-  fi
-else
-  D=alpine
-  for p in curl ca-certificates libgcc libstdc++ gcompat git nodejs npm; do apk info -e §p >/dev/null 2>&1 || M="§M §p"; done
-  if [ -n "§M" ]; then
-    echo "Ставлю:§M"
-    apk add --no-cache §M 2>&1 | tail -n 3
-    for p in §M; do apk info -e §p >/dev/null 2>&1 || apk add --no-cache §p 2>&1 | tail -n 2; done
-  fi
-fi
-case "§(uname -m)" in
-  aarch64|arm64) A=arm64;;
-  x86_64|amd64) A=x64;;
-  *) echo "Архитектура §(uname -m) не поддерживается OpenCode."; echo "код установки: 1"; exit 1;;
+echo "=== OpenCode: установка ==="
+LINK='@LINK@'
+PIN='@FALLBACK@'
+MINFREE=@MINFREE@
+TMP="/tmp/oc-install.§§"
+
+say() { echo ""; echo ">> §*"; }
+fail() { echo ""; echo "ОШИБКА: §*"; echo "код установки: 1"; exit 1; }
+free_kb() { df -Pk "§1" 2>/dev/null | awk 'NR==2{print §4}'; }
+TMO="timeout 120"
+command -v timeout >/dev/null 2>&1 || TMO=""
+
+say "1/6 система"
+ARCH=§(uname -m)
+case "§ARCH" in
+  aarch64|arm64) A=arm64 ;;
+  x86_64|amd64) A=x64 ;;
+  *) fail "процессор §ARCH не поддерживается: для OpenCode нужны arm64 или x64." ;;
 esac
-if [ "§D" = ubuntu ]; then LIBC=glibc; P=opencode-linux-§A; else LIBC=musl; P=opencode-linux-§A-musl; fi
-if @LINK@/opencode --version >/dev/null 2>&1; then
-  echo "OpenCode уже установлен: §(@LINK@/opencode --version 2>&1 | head -n 1)"
-  echo "код установки: 0"
-  exit 0
+MUSL=0
+[ -f /etc/alpine-release ] && MUSL=1
+if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then MUSL=1; fi
+if [ "§MUSL" = 1 ]; then
+  P="opencode-linux-§A-musl"
+  LIBC=musl
+  PKGS="curl ca-certificates tar gzip libstdc++ libgcc"
+else
+  P="opencode-linux-§A"
+  LIBC=glibc
+  PKGS="curl ca-certificates tar gzip libstdc++6 libgcc-s1"
 fi
+if [ "§A" = x64 ] && ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+  # baseline-сборки есть только для glibc: musl-baseline не выпускается, иначе был бы 404
+  if [ "§MUSL" = 1 ]; then
+    echo "   AVX2 нет, а musl-сборки без AVX2 нет: пробую обычную musl"
+  else
+    P="§P-baseline"
+  fi
+fi
+echo "   §ARCH, libc §LIBC, сборка §P"
+
+say "2/6 место на диске"
+for D in /tmp "§(dirname "§LINK")"; do
+  F=§(free_kb "§D")
+  if [ -n "§F" ] && [ "§F" -lt "§MINFREE" ] 2>/dev/null; then
+    fail "мало места в §D: свободно §((F / 1024)) МБ, нужно §((MINFREE / 1024)) МБ. Освободи память телефона и повтори."
+  fi
+done
+
+say "3/6 проверяю прошлую установку"
+mkdir -p "§LINK" 2>/dev/null || true
+[ -w "§LINK" ] || fail "нет прав писать в §LINK"
+if [ -x "§LINK/opencode" ]; then
+  OLD=§(§TMO "§LINK/opencode" --version 2>/dev/null | head -n 1)
+  case "§OLD" in
+    1.*) echo "   уже установлен OpenCode §OLD, ничего не меняю"; echo "код установки: 0"; exit 0 ;;
+    "") echo "   установленный OpenCode не запускается, ставлю заново" ;;
+    *) echo "   стоит §OLD, а приложению нужен OpenCode 1: ставлю свежий 1.x" ;;
+  esac
+fi
+# старый бинарник убираем до распаковки: иначе старый и новый занимают место одновременно
+rm -f "§LINK/opencode" "§LINK/.opencode.new"
+rm -rf "§TMP" /tmp/oc-dl /tmp/package /tmp/opencode.tgz /tmp/oc-install.*.log 2>/dev/null
+mkdir -p "§TMP"
 R=§(npm root -g 2>/dev/null)
 [ -n "§R" ] || R=/usr/local/lib/node_modules
-rm -rf "§R"/opencode-ai "§R"/.opencode-* "§R"/opencode-linux-* /tmp/oc-dl /tmp/package /tmp/opencode.tgz @LINK@/opencode 2>/dev/null
-FREE=§(df -Pk /usr/local 2>/dev/null | awk 'NR==2{print §4}')
-if [ -n "§FREE" ] && [ "§FREE" -lt @MINFREE@ ] 2>/dev/null; then
-  echo "Мало места: свободно около §((FREE / 1024)) МБ, нужно не меньше §((@MINFREE@ / 1024)) МБ. Освободи память телефона и повтори."
-  echo "код установки: 1"
-  exit 1
+rm -rf "§R"/opencode-ai "§R"/opencode-linux-* 2>/dev/null
+
+say "4/6 системные пакеты"
+if command -v apt-get >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::ForceIPv4=true -o Dpkg::Use-Pty=0 -o Acquire::Languages=none"
+  # недоделанная прошлая установка dpkg держит apt и он «висит» без вывода
+  dpkg --configure -a >/dev/null 2>&1 || true
+  echo "   ставлю: §PKGS"
+  apt-get §APT update -qq >"§TMP-apt.log" 2>&1 || echo "   индекс пакетов не обновился, ставлю из имеющегося"
+  apt-get §APT install -y --no-install-recommends §PKGS >>"§TMP-apt.log" 2>&1 || {
+    echo "   apt не смог поставить всё:"
+    tail -n 6 "§TMP-apt.log" 2>/dev/null | sed 's/^/   /'
+  }
+elif command -v apk >/dev/null 2>&1; then
+  echo "   ставлю: §PKGS"
+  apk add --no-cache §PKGS >"§TMP-apk.log" 2>&1 || {
+    echo "   apk не смог поставить всё:"
+    tail -n 6 "§TMP-apk.log" 2>/dev/null | sed 's/^/   /'
+  }
 fi
-OK=0
-for B in https://registry.npmjs.org https://registry.npmmirror.com; do
-  echo "Источник: §B"
-  rm -rf /tmp/oc-dl; mkdir -p /tmp/oc-dl
-  J=§(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 90 "§B/§P/latest" 2>/dev/null)
-  V=§(echo "§J" | grep -o '"version": *"[^"]*"' | head -n 1 | cut -d'"' -f4)
-  S=§(echo "§J" | grep -o '"shasum": *"[0-9a-f]*"' | head -n 1 | cut -d'"' -f4)
-  [ -n "§V" ] || { V=@FALLBACK@; S=''; }
-  echo "Скачиваю §P §V"
-  GOT=0
-  for N in 1 2 3 4; do
-    if curl -fL --connect-timeout 20 --max-time 240 --speed-limit 1024 --speed-time 45 -C - "§B/§P/-/§P-§V.tgz" -o /tmp/oc-dl/oc.tgz; then GOT=1; break; fi
-    echo "Загрузка оборвалась (попытка §N), качаю дальше с места обрыва"
-  done
-  if [ "§GOT" != 1 ]; then echo "Не скачалось с §B"; continue; fi
-  if [ -n "§S" ] && [ "§(sha1sum /tmp/oc-dl/oc.tgz | cut -d' ' -f1)" != "§S" ]; then echo "Файл скачался с ошибкой (контрольная сумма не совпала), пробую другой источник"; continue; fi
-  gzip -t /tmp/oc-dl/oc.tgz 2>/dev/null || { echo "Архив повреждён, пробую другой источник"; continue; }
-  tar -xzf /tmp/oc-dl/oc.tgz -C /tmp/oc-dl 2>&1 | tail -n 3
-  F=/tmp/oc-dl/package/bin/opencode
-  [ -s "§F" ] || { echo "В архиве нет bin/opencode"; continue; }
-  echo "Размер бинарника: §(( §(wc -c < "§F") / 1048576 )) МБ"
-  mkdir -p @LINK@
-  rm -f @LINK@/opencode
-  mv -f "§F" @LINK@/opencode 2>/dev/null || cp "§F" @LINK@/opencode
-  chmod 755 @LINK@/opencode
-  rm -rf /tmp/oc-dl
-  if @LINK@/opencode --version >/dev/null 2>&1; then OK=1; break; fi
-  echo "Не запускается: @LINK@/opencode"
-  @LINK@/opencode --version 2>&1 | head -n 3
-  cp @LINK@/opencode @LINK@/opencode.new && mv -f @LINK@/opencode.new @LINK@/opencode && chmod 755 @LINK@/opencode
-  if @LINK@/opencode --version >/dev/null 2>&1; then OK=1; break; fi
+for X in curl tar gzip sha1sum; do
+  command -v "§X" >/dev/null 2>&1 || fail "в системе нет команды §X. Ubuntu: apt-get update && apt-get install -y curl tar gzip coreutils. Alpine: apk add curl tar gzip coreutils."
 done
-if [ "§OK" != 1 ] && ! command -v npm >/dev/null 2>&1; then
-  echo "Прямая загрузка не сработала, а npm в этой системе не установлен (apt-get install -y nodejs npm)."
-elif [ "§OK" != 1 ]; then
-  echo "Прямая загрузка не сработала, пробую через npm"
-  rm -rf "§R"/opencode-ai "§R"/.opencode-* "§R"/opencode-linux-* @LINK@/opencode 2>/dev/null
-  npm install -g --force --foreground-scripts --os=linux --cpu=§A --libc=§LIBC opencode-ai §P > /tmp/oc-install.log 2>&1
-  echo "npm, код: §?"
-  tail -n 8 /tmp/oc-install.log
-  chmod -R a+rX "§R"/opencode* 2>/dev/null
-  for B in "§R/§P/bin/opencode" "§R/opencode-ai/node_modules/§P/bin/opencode" "§R/opencode-ai/bin/opencode.exe" "§R/opencode-ai/bin/opencode"; do
-    [ -e "§B" ] || continue
-    chmod a+rx "§B" 2>/dev/null
-    if "§B" --version >/dev/null 2>&1; then
-      mkdir -p @LINK@
-      ln -sf "§B" @LINK@/opencode
-      OK=1
-      break
-    fi
-    echo "Не запускается: §B"
-    "§B" --version 2>&1 | head -n 3
+
+# скачать URL в файл, продолжая с места обрыва; 0 — получилось
+fetch() {
+  rm -f "§2"
+  N=0
+  while [ "§N" -lt 3 ]; do
+    N=§((N + 1))
+    curl -fL --connect-timeout 20 --max-time 300 --speed-limit 2048 --speed-time 60 \
+      -C - "§1" -o "§2" >/dev/null 2>&1 &
+    CP=§!
+    LAST=0
+    while kill -0 "§CP" 2>/dev/null; do
+      sleep 5
+      SZ=§(wc -c < "§2" 2>/dev/null || echo 0)
+      MB=§((SZ / 1048576))
+      if [ "§MB" -ge §((LAST + 10)) ]; then echo "   скачано §MB МБ"; LAST=§MB; fi
+    done
+    wait "§CP"
+    RC=§?
+    [ "§RC" = 0 ] && return 0
+    if [ "§RC" = 33 ] || [ "§RC" = 22 ]; then rm -f "§2"; fi
+    echo "   загрузка прервалась (попытка §N из 3), продолжаю с места обрыва"
   done
+  return 1
+}
+
+# архив целый и (если известна) совпадает контрольная сумма
+ok_archive() {
+  [ -s "§1" ] || return 1
+  if [ -n "§2" ] && [ "§(sha1sum "§1" 2>/dev/null | cut -d' ' -f1)" != "§2" ]; then
+    echo "   контрольная сумма не совпала"; return 1
+  fi
+  if ! gzip -t "§1" 2>/dev/null; then echo "   архив повреждён"; return 1; fi
+  return 0
+}
+
+# достать бинарник из архива и атомарно заменить старый
+install_tar() {
+  rm -f "§LINK/.opencode.new"
+  tar -xzf "§1" -O package/bin/opencode > "§LINK/.opencode.new" 2>/dev/null || tar -xzf "§1" -O opencode > "§LINK/.opencode.new" 2>/dev/null
+  if [ ! -s "§LINK/.opencode.new" ]; then
+    rm -f "§LINK/.opencode.new"
+    echo "   в архиве нет бинарника"
+    return 1
+  fi
+  chmod 755 "§LINK/.opencode.new" 2>/dev/null || true
+  mv -f "§LINK/.opencode.new" "§LINK/opencode" 2>/dev/null || return 1
+  return 0
+}
+
+verify() {
+  V=§(§TMO "§LINK/opencode" --version 2>&1 | head -n 1)
+  case "§V" in
+    1.*) echo "   запускается: §V"; return 0 ;;
+  esac
+  echo "   не запускается: §V"
+  ldd "§LINK/opencode" 2>&1 | grep -i "not found" | head -n 4 | sed 's/^/   /'
+  return 1
+}
+
+say "5/6 скачиваю OpenCode"
+DONE=0
+for B in https://registry.npmjs.org https://registry.npmmirror.com; do
+  echo "   источник §B"
+  J=§(curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 "§B/§P/latest" 2>/dev/null)
+  V=§(echo "§J" | grep -o '"version"[: ]*"[^"]*"' | head -n 1 | cut -d'"' -f4)
+  S=§(echo "§J" | grep -o '"shasum"[: ]*"[0-9a-f]*"' | head -n 1 | cut -d'"' -f4)
+  case "§V" in 1.*) ;; *) V="" ;; esac
+  if [ -z "§V" ]; then
+    # latest уже OpenCode 2 — берём проверенную версию и её контрольную сумму
+    V="§PIN"
+    S=§(curl -fsSL --connect-timeout 15 --max-time 60 "§B/§P/§V" 2>/dev/null | grep -o '"shasum"[: ]*"[0-9a-f]*"' | head -n 1 | cut -d'"' -f4)
+  fi
+  echo "   версия §V"
+  if fetch "§B/§P/-/§P-§V.tgz" "§TMP/oc.tgz"; then
+    if ok_archive "§TMP/oc.tgz" "§S"; then
+      if install_tar "§TMP/oc.tgz" && verify; then DONE=1; break; fi
+    fi
+  fi
+  rm -f "§TMP/oc.tgz"
+done
+if [ "§DONE" != 1 ]; then
+  echo "   запасной источник: GitHub (только OpenCode 1.x)"
+  GV=§(curl -fsSL --max-time 30 "https://api.github.com/repos/anomalyco/opencode/releases?per_page=100" 2>/dev/null | grep -o '"tag_name"[: ]*"v1\.[0-9][0-9.]*"' | head -n 1 | sed 's/.*"v\([0-9.]*\)".*/\1/')
+  [ -n "§GV" ] || GV="§PIN"
+  URL="https://github.com/anomalyco/opencode/releases/download/v§GV/§P.tar.gz"
+  H=§(curl -sIL --max-time 20 -o /dev/null -w '%{http_code}' "§URL" 2>/dev/null)
+  if [ "§H" != 200 ] && [ "§GV" != "§PIN" ]; then
+    GV="§PIN"
+    URL="https://github.com/anomalyco/opencode/releases/download/v§GV/§P.tar.gz"
+  fi
+  echo "   §URL"
+  if fetch "§URL" "§TMP/gh.tgz" && ok_archive "§TMP/gh.tgz" "" && install_tar "§TMP/gh.tgz" && verify; then DONE=1; fi
 fi
-if [ "§OK" = 1 ] && @LINK@/opencode --version; then
+
+rm -rf "§TMP"
+if [ "§DONE" = 1 ]; then
+  say "6/6 готово"
+  echo "OpenCode установлен: §LINK/opencode"
+  echo "Проверка: opencode --version"
   echo "код установки: 0"
   exit 0
 fi
-echo "OpenCode не установился. Диагностика:"
-uname -m
+say "6/6 не удалось"
+echo "--- диагностика ---"
+uname -a
+[ -f /etc/os-release ] && head -n 2 /etc/os-release
 df -h /usr/local /tmp 2>&1 | tail -n 3
-ls -la @LINK@/opencode 2>&1
+ls -l "§LINK/opencode" 2>&1
+"§LINK/opencode" --version 2>&1 | head -n 5
+echo "Что делать: проверь интернет/VPN и свободное место, затем повтори установку."
 echo "код установки: 1"
 exit 1
 """.trimIndent()

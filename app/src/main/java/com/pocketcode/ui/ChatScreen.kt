@@ -71,7 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketcode.session.UiItem
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun ChatScreen(
     vm: ChatController,
@@ -153,6 +153,13 @@ fun ChatScreen(
     }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    // После отправки прячем клавиатуру: иначе она закрывает ответ, пока агент работает.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    fun hideKeyboard() {
+        keyboard?.hide()
+        focus.clearFocus()
+    }
     var adviceText by remember { mutableStateOf("") }
     var tplFill by remember { mutableStateOf<String?>(null) }
     var fillVals by remember { mutableStateOf(mapOf<String, String>()) }
@@ -395,7 +402,7 @@ fun ChatScreen(
                     }
                     if (vm.running && input.isNotBlank()) {
                         TextButton(
-                            onClick = { vm.sendWhileRunning(input); input = "" },
+                            onClick = { vm.sendWhileRunning(input); input = ""; hideKeyboard() },
                             enabled = true,
                         ) { Text("Уточнить сейчас") }
                     }
@@ -643,6 +650,7 @@ fun ChatScreen(
                                 tick()
                                 if (vm.running) vm.enqueue(input) else vm.send(input)
                                 input = ""
+                                hideKeyboard()
                             },
                             enabled = input.isNotBlank() || (!vm.running && vm.pendingImages.isNotEmpty()),
                             modifier = Modifier.size(44.dp),
