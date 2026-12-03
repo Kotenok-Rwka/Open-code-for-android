@@ -5,13 +5,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -35,17 +39,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Ручной терминал: команды выполняются в папке проекта, без участия модели. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Unit = {}, onOpenChat: () -> Unit = onBack, settings: Settings = Settings()) {
     var cmd by remember { mutableStateOf("") }
     var tty by remember { mutableStateOf(false) }
     var danger by remember { mutableStateOf<String?>(null) }
     var cheat by remember { mutableStateOf(false) }
-    val runCmd: (String) -> Unit = { c -> if (TermGuide.isDangerous(c)) danger = c else { vm.termRun(c, 600, tty); cmd = "" } }
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val list = rememberLazyListState()
-    LaunchedEffect(vm.term.size, vm.term.lastOrNull()?.out) { if (vm.term.isNotEmpty()) list.scrollToItem(vm.term.lastIndex) }
+    // Автопрокрутка вниз, только если пользователь и так внизу. Раньше вызывался scrollToItem(lastIndex):
+    // он ставит последнюю команду в самый верх экрана, поэтому длинный вывод (установка, apt)
+    // открывался с первых строк, а при прокрутке история откидывалась в начало.
+    var stick by remember { mutableStateOf(true) }
+    val runCmd: (String) -> Unit = { c ->
+        stick = true
+        if (TermGuide.isDangerous(c)) danger = c else { vm.termRun(c, 600, tty); cmd = "" }
+    }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    LaunchedEffect(list) {
+        androidx.compose.runtime.snapshotFlow { list.isScrollInProgress to list.canScrollForward }
+            .collect { (inProgress, canForward) -> if (inProgress || !canForward) stick = !canForward }
+    }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { vm.term.size to vm.term.lastOrNull()?.out }
+            .collectLatest {
+                if (vm.term.isEmpty() || !stick) return@collectLatest
+                val last = vm.term.lastIndex
+                if (shouldJumpToItem(list.layoutInfo.visibleItemsInfo.map { it.index }, last)) list.scrollToItem(last)
+                // Последняя команда может быть выше экрана: показываем её конец, а не начало
+                var n = 0
+                while (list.canScrollForward && n < 400) { list.scrollBy(20000f); n++ }
+            }
+    }
+    // При открытой клавиатуре прячем второстепенные панели и укорачиваем подсказку: иначе они
+    // съедают высоту списка, и любое поле ввода сбрасывает прокрутку в самое начало.
+    val imeOpen = WindowInsets.isImeVisible
     Scaffold(topBar = {
         AppTopBar(
             title = { Text("Терминал", maxLines = 1) },
@@ -105,7 +133,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                     }
                 }
             }
-            if (!vm.termBusy) {
+            if (!vm.termBusy && !imeOpen) {
                 val runs = remember(vm.currentProject) { vm.detectRunCommands() }
                 if (runs.isNotEmpty()) {
                     Text("Запуск проекта:", style = MaterialTheme.typography.labelSmall)
@@ -145,7 +173,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                     AssistChip(onClick = { vm.termSend("y$enter") }, label = { Text("y") })
                     AssistChip(onClick = { vm.termSend("n$enter") }, label = { Text("n") })
                 }
-            } else {
+            } else if (!imeOpen) {
                 val recent = vm.termHistory.takeLast(6).reversed()
                 if (recent.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     androidx.compose.material3.FilterChip(selected = tty, onClick = { tty = !tty }, label = { Text("TTY") })
@@ -158,8 +186,13 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                 val lines = remember(cmd, I18n.code) { TermGuide.explain(cmd) { I18n.t(it) } }
                 val typo = remember(cmd) { TermGuide.didYouMean(cmd) }
                 val sugg = remember(cmd, vm.termHistory.size) { TermGuide.suggest(cmd, vm.termHistory.toList()) }
-                if (lines.isNotEmpty()) androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (lines.isNotEmpty()) androidx.compose.material3.Card(
+                    Modifier.fillMaxWidth().heightIn(max = if (imeOpen) 56.dp else 150.dp),
+                ) {
+                    Column(
+                        Modifier.padding(8.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (TermGuide.isDangerous(cmd)) Text("Осторожно: " + TermGuide.dangerText(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
@@ -171,7 +204,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
             }
             Text("~/" + vm.termRel, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
             // Живая сессия: состояние (cd, переменные) живёт между командами; видна при включённом тумблере в настройках
-            if (settings.shellSession) {
+            if (settings.shellSession && !imeOpen) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (vm.shellAlive) {
                         AssistChip(onClick = { vm.shellKill() }, label = { Text("● сессия активна — закрыть") })
@@ -180,7 +213,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                     }
                 }
             }
-            if (vm.shellAlive && vm.shellOut.isNotEmpty()) {
+            if (vm.shellAlive && vm.shellOut.isNotEmpty() && !imeOpen) {
                 androidx.compose.foundation.text.selection.SelectionContainer {
                     Text(
                         vm.shellOut.takeLast(1200),
@@ -202,7 +235,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                     Button(onClick = { vm.shellExec(cmd); cmd = "" }, enabled = cmd.isNotBlank()) { Text("▶ в сессию") }
                 } else Button(onClick = { runCmd(cmd) }, enabled = cmd.isNotBlank()) { Text("▶") }
             }
-            BgPanel(vm)
+            if (!imeOpen) BgPanel(vm)
         }
     }
     danger?.let { c ->

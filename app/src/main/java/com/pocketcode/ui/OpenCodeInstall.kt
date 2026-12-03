@@ -86,8 +86,11 @@ done
 
 say "3/6 проверяю прошлую установку"
 mkdir -p "§LINK" 2>/dev/null || true
-[ -w "§LINK" ] || fail "нет прав писать в §LINK"
-if [ -x "§LINK/opencode" ]; then
+# Проверяем записью, а не [ -w ]: в proot с поддельным root access() врёт и говорит «нельзя»
+if ! ( : > "§LINK/.oc-write" ) 2>/dev/null; then fail "нет прав писать в §LINK"; fi
+rm -f "§LINK/.oc-write"
+# -f, а не -x: в proot с поддельным root access() врёт и считает файл неисполняемым
+if [ -f "§LINK/opencode" ]; then
   OLD=§(§TMO "§LINK/opencode" --version 2>/dev/null | head -n 1)
   case "§OLD" in
     1.*) echo "   уже установлен OpenCode §OLD, ничего не меняю"; echo "код установки: 0"; exit 0 ;;
@@ -106,7 +109,8 @@ rm -rf "§R"/opencode-ai "§R"/opencode-linux-* 2>/dev/null
 say "4/6 системные пакеты"
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
-  APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::ForceIPv4=true -o Dpkg::Use-Pty=0 -o Acquire::Languages=none"
+  # Sandbox::User=root: в proot apt не может переключиться на пользователя _apt («Could not switch saved set-user-ID»)
+  APT="-o APT::Sandbox::User=root -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::ForceIPv4=true -o Dpkg::Use-Pty=0 -o Acquire::Languages=none"
   # недоделанная прошлая установка dpkg держит apt и он «висит» без вывода
   dpkg --configure -a >/dev/null 2>&1 || true
   echo "   ставлю: §PKGS"
