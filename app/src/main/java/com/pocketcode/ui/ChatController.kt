@@ -2729,6 +2729,7 @@ class ChatController(
             }
             val s = settings
             step("API-ключ и профиль") {
+                if (openCodeMode && s.apiKey.isBlank()) return@step "не нужен: включён режим OpenCode"
                 require(s.apiKey.isNotBlank()) { "ключ не указан" }
                 "${s.provider.label}, ${s.model}"
             }
@@ -2738,6 +2739,7 @@ class ChatController(
                 "противоречий нет"
             }
             step("Связь с моделью") {
+                if (openCodeMode && s.apiKey.isBlank()) return@step "не проверяется: модель выбирает OpenCode"
                 require(s.apiKey.isNotBlank()) { "нужен ключ" }
                 val r = makeLlm(s).complete("Reply with the single word: ok", listOf(Message("user", listOf(Block.Text("ping")))), emptyList()) { }
                 val t = r.blocks.filterIsInstance<Block.Text>().joinToString(" ") { it.text }.trim()
@@ -2785,7 +2787,7 @@ class ChatController(
                 }
                 step("Вход OpenCode") {
                     refreshOcProviders(); refreshOcCustom(); refreshOcAccounts()
-                    require(ocProviders.isNotEmpty() || ocCustomProviders.isNotEmpty()) { "нет ключей: только бесплатные модели со своими лимитами (☰ → Диалоги OpenCode → «Ключ OpenCode»)" }
+                    if (ocProviders.isEmpty() && ocCustomProviders.isEmpty()) return@step "входа нет: только бесплатные модели со своими лимитами (☰ → Диалоги OpenCode → «Ключ OpenCode»)"
                     "ключи: ${(ocProviders + ocCustomProviders).joinToString()}" + (if (ocActiveAccount.isNotEmpty()) ", аккаунт «$ocActiveAccount»" else "")
                 }
                 if (ocCustomProviders.isNotEmpty()) step("Свой провайдер OpenCode") {
@@ -2835,7 +2837,8 @@ class ChatController(
         return buildString {
             appendLine("PocketCode $ver")
             appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull()}")
-            appendLine("Провайдер: ${s.provider}, модель: ${s.model}, URL: ${s.baseUrl}")
+            if (openCodeMode) appendLine("Режим: OpenCode, модель: ${ocModel.ifBlank { "по умолчанию (выбирает OpenCode)" }}")
+            appendLine((if (openCodeMode) "Профиль своего агента (в режиме OpenCode не используется): " else "Провайдер: ") + "${s.provider}, модель: ${s.model}, URL: ${s.baseUrl}")
             appendLine("Контекст: ${s.contextTokens}, шагов: ${s.maxSteps}, автопродолжение: ${s.autoContinue}, кэш: ${s.promptCaching}, без подтверждений: ${s.autoApprove}")
             appendLine("Linux: установлен=${linuxEnv.isInstalled()}, включён=$linuxEnabled; root=$rootEnabled; MCP=${mcpServers.size}; проект: $currentProject")
             appendLine("Расход сегодня: ${usageToday().let { "вход ${it[0]}, выход ${it[1]}, кэш ${it[2]}, запросов ${it[3]}" }}")
@@ -5350,7 +5353,7 @@ class ChatController(
     }
 
     // --- состояние и статистика режима OpenCode ---
-    var ocCards by mutableStateOf(settingsStore.rawGet("ocCards") == "1")
+    var ocCards by mutableStateOf(settingsStore.rawGet("ocCards") != "0")
     fun setOcCardsValue(v: Boolean) { ocCards = v; settingsStore.rawPut("ocCards", if (v) "1" else "0") }
 
     private fun ocLongs(key: String): List<Long> = (settingsStore.rawGet(key) ?: "").split(',').mapNotNull { it.toLongOrNull() }
@@ -5573,6 +5576,7 @@ class ChatController(
     /** Разбор одной строки `opencode run --format json`: возвращает true, если строка обработана как событие. */
     // токены текущего запуска OpenCode (из событий step-finish, если OpenCode их прислал)
     private var ocTokIn = 0; private var ocTokOut = 0; private var ocTokCache = 0; private var ocTokSeen = false
+    private var ocSteps = 0
 
     private fun handleOcEvent(
         line: String,
@@ -5606,7 +5610,9 @@ class ChatController(
         }
         val id = str(part, "id") ?: (str(part, "type") + items.size)
         when (str(part, "type")) {
+            "step-start", "step_start" -> onStage?.invoke("модель отвечает", "")
             "step-finish", "step_finish" -> {
+                ocSteps++
                 val tk = part["tokens"] as? kotlinx.serialization.json.JsonObject
                 fun n(o: kotlinx.serialization.json.JsonObject?, k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 0
                 if (tk != null) {
@@ -5686,11 +5692,11 @@ class ChatController(
             else -> ""
         }
         val cards = ocCards
-        val cmd = proxyEnv() + perm + "opencode run" + (if (cards) " --format json" else "") + resume + model + " " + q
+        val cmd = proxyEnv() + perm + "opencode run --print-logs --log-level ERROR" + (if (cards) " --format json" else "") + resume + model + " " + q
         val myRun = ++runId
         val runStart = System.currentTimeMillis()
         var retryScheduled = false
-        ocTokIn = 0; ocTokOut = 0; ocTokCache = 0; ocTokSeen = false; ocStepCtx = 0; ocLastReasoning = ""
+        ocTokIn = 0; ocTokOut = 0; ocTokCache = 0; ocTokSeen = false; ocStepCtx = 0; ocLastReasoning = ""; ocSteps = 0
         job = scope.launch {
             var proc: Process? = null
             try {
@@ -5714,6 +5720,9 @@ class ChatController(
                 var permHold = false
                 var gotOutput = false
                 var startStalled = false
+                var problem: OcErrLog.Problem? = null
+                var stopped: OcErrLog.Problem? = null
+                var midStalled = false
                 // Показываем РЕАЛЬНОЕ состояние: что делает нейронка прямо сейчас.
                 // Раньше здесь висел таймер «молчит 20 с / зависла», который пугал пользователя,
                 // хотя модель спокойно думала или ждала ответа сервера после 429.
@@ -5732,8 +5741,15 @@ class ChatController(
                             p.destroyForcibly()
                             break
                         }
-                        val tail = OcStartWatch.liveTail(gotOutput, idle, liveDetail)
-                        val n = UiItem.Notice("$icon [$currentProject] $liveStage · $idle с$tail")
+                        val pr = problem
+                        if (OcErrLog.shouldStop(pr?.kind, idle, gotOutput)) {
+                            if (pr != null) stopped = pr else midStalled = true
+                            p.destroyForcibly()
+                            break
+                        }
+                        val tail = if (pr != null) " · ошибка: ${pr.text.take(100)} (жду повтор)" else OcStartWatch.liveTail(gotOutput, idle, liveDetail)
+                        val total = (System.currentTimeMillis() - runStart) / 1000
+                        val n = UiItem.Notice("$icon [$currentProject] $liveStage · тишина $idle с$tail" + OcErrLog.progress(total, ocSteps, ocTokIn, ocTokOut))
                         if (rumbleConfig.enabled && rumbleConfig.inChat) {
                             when {
                                 liveStage.startsWith("инструмент") -> rumble(com.pocketcode.ui.Rumble.Kind.TOOL)
@@ -5751,9 +5767,30 @@ class ChatController(
                   readerJob = coroutineContext[kotlinx.coroutines.Job]
                   try {
                     val br = p.inputStream.bufferedReader()
+                    var inLog = false
                     while (true) {
                         val line = br.readLine() ?: break
                         val clean = Secrets.mask(ansi.replace(line, "").substringAfterLast('\r'))
+                        // Служебный лог OpenCode в чат не выводим, но берём из него причину молчания
+                        if (OcErrLog.isLogLine(clean)) {
+                            inLog = true
+                            val found = OcErrLog.problem(clean)
+                            if (found != null) {
+                                // Отсчёт ожидания идёт от первой ошибки, повторы его не продлевают
+                                if (problem == null) lastOut = System.currentTimeMillis()
+                                if (problem?.kind != OcErrLog.Kind.LIMIT) problem = found
+                                buf.append("Ошибка модели: ").append(found.text).append('\n')
+                                if (found.kind == OcErrLog.Kind.LIMIT || found.kind == OcErrLog.Kind.AUTH) {
+                                    stopped = found
+                                    p.destroyForcibly()
+                                    break
+                                }
+                            }
+                            continue
+                        }
+                        if (inLog && (clean.startsWith(" ") || clean.startsWith("\t") || clean.startsWith("}"))) continue
+                        inLog = false
+                        problem = null
                         lastOut = System.currentTimeMillis()
                         gotOutput = true
                         liveItem?.let { old -> withContext(Dispatchers.Main) { items.removeAll { it === old } }; liveItem = null }
@@ -5809,7 +5846,15 @@ class ChatController(
                     items += UiItem.Error(OcStartWatch.stalledMessage(OcStartWatch.findings(Secrets.mask(diag))))
                     return@launch
                 }
-                if (placeholder && cards && idx < items.size && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
+                if (placeholder && idx < items.size && (cards || stopped != null || midStalled) && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
+                if (midStalled) {
+                    lastRunFailed = true
+                    setOcContinue(true)
+                    if (ocTokSeen) recordUsage(ocTokIn, ocTokOut, ocTokCache)
+                    ocLogAdd("зависание", code, runStart)
+                    items += UiItem.Error("OpenCode молчал ${OcErrLog.STALL_SEC / 60} минут посреди задачи, поэтому я его остановил. Сделанные изменения в файлах остались. Напиши «продолжай» или смени модель.")
+                    return@launch
+                }
                 setOcContinue(true)
                 if (code == 0 && !permHold && !ocCompact && !ocFreshEach && ocSessionId == null) captureOcSession()
                 if (permHold) {
@@ -5837,8 +5882,8 @@ class ChatController(
                 else if (code == 0 && text.isNotBlank()) recordUsage(prompt.length / 3 + 1, text.length / 3 + 1, 0)
                 if (ocTokSeen && ocStepCtx > 0) ocCtxTokens = ocStepCtx
                 collectOcPerms(text)
-                val freeLimit = text.contains("Free usage limit", ignoreCase = true)
-                val rate = !freeLimit && rate429.containsMatchIn(text)
+                val freeLimit = stopped?.kind == OcErrLog.Kind.LIMIT || (code != 0 && text.contains("Free usage limit", ignoreCase = true))
+                val rate = !freeLimit && (stopped?.kind == OcErrLog.Kind.RATE || rate429.containsMatchIn(text))
                 val limited = freeLimit || rate
                 if (code == 0 && ocCompact) {
                     ocCompact = false
@@ -5890,8 +5935,9 @@ class ChatController(
                     scheduleOnReset(text, limited)
                     if (ocCtxTokens > 200_000 && text.contains("ECONNRESET")) items += UiItem.Notice("Беседа слишком большая (≈ ${ocCtxTokens / 1000} тыс. токенов): запрос не проходит по сети. Сбрось сессию с сохранением последних сообщений (⋮ → сброс), повторы тут не помогут.")
                         items += UiItem.Error(
-                        "OpenCode завершился с кодом $code." + resetNote(text) +
-                            (if (text.contains("Free usage limit", ignoreCase = true)) "\n\n💡 Это лимит бесплатных моделей на сервере OpenCode, а не ошибка приложения. Размер лимита и время сброса OpenCode не сообщает. Варианты: подождать и попробовать позже, оформить их платный тариф (opencode.ai/go) или переключиться на другого провайдера: Gemini, OpenRouter :free, Groq, NVIDIA (☰ → Настройки → Шаблоны провайдеров), выключив режим OpenCode." else "") +
+                        (stopped?.let { "OpenCode остановлен, сервер модели ответил: ${it.text}" } ?: "OpenCode завершился с кодом $code.") + resetNote(text) +
+                            (if (freeLimit) OcErrLog.limitHelp() else "") +
+                            (if (stopped?.kind == OcErrLog.Kind.AUTH) "\n\n💡 Модель не пускает без входа или ключ неверный: «Диалоги OpenCode» → «Ключ OpenCode», либо выбери другую модель." else "") +
                             (if (text.isBlank() || text.contains("not found")) "\n\n💡 Похоже, OpenCode не установлен: ☰ → Терминал → «Установить OpenCode». Для его бесплатных моделей может понадобиться вход: ☰ → Диалоги OpenCode → «Ключ OpenCode»." else ""),
                     )
                 }
