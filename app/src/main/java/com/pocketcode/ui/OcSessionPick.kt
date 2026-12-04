@@ -2,6 +2,7 @@ package com.pocketcode.ui
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -23,6 +24,27 @@ object OcSessionPick {
         if (!idRx.matches(id)) return null
         val title = (first["title"] as? JsonPrimitive)?.content.orEmpty().trim()
         return Found(id, title)
+    }
+
+    /** Переписка из `opencode session export` 2.x: пары «роль — текст»; пусто, если формат другой. */
+    fun v2Texts(tree: JsonElement): List<Pair<String?, String>> {
+        val out = mutableListOf<Pair<String?, String>>()
+        fun text(o: JsonObject, key: String) = (o[key] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+        fun walk(el: JsonElement) {
+            if (el is JsonArray) el.forEach { walk(it) }
+            if (el !is JsonObject) return
+            val content = el["content"] as? JsonArray
+            when {
+                text(el, "type") == "user" && text(el, "text").isNotBlank() -> out += "user" to text(el, "text")
+                text(el, "type") == "assistant" && content != null -> content.filterIsInstance<JsonObject>().forEach { p ->
+                    if (text(p, "type") == "text" && text(p, "text").isNotBlank()) out += "assistant" to text(p, "text")
+                    if (text(p, "type") == "tool") out += "assistant" to "🔧 " + text(p, "name").ifBlank { "инструмент" }
+                }
+                else -> el.values.forEach { walk(it) }
+            }
+        }
+        walk(tree)
+        return out
     }
 
     /** Ответ OpenCode говорит, что беседы с таким id нет (например, он сбросил свою базу). */

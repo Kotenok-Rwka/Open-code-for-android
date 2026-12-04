@@ -3881,8 +3881,8 @@
   "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)",
   "Связь оборвалась ({0}), докачиваю: попытка {0} из {0}…": "Download interrupted ({0}), resuming: attempt {0} of {0}…",
   "Файл скачался не полностью, нажми ещё раз": "The file did not download completely, tap again",
-  "OpenCode 2 (новая версия, проба)": "OpenCode 2 (new version, trial)",
-  "Сначала нажми «Установить OpenCode 2», ход виден в Терминале. Беседы и настройки 1.x не меняются: выключи переключатель, и всё вернётся. Пока не работают в 2.x: свой провайдер, окно запроса доступа, сохранённые аккаунты через вход в терминале.": "First tap “Install OpenCode 2”; progress is shown in the Terminal. 1.x chats and settings are not changed: turn the switch off and everything comes back. Not yet working in 2.x: custom provider, access request window, accounts saved via terminal login.",
+  "OpenCode 2 (основная версия)": "OpenCode 2 (main version)",
+  "Если ещё не установлен, нажми «Установить OpenCode 2», ход виден в Терминале. Выключи переключатель, чтобы вернуться на старую версию 1.x: беседы у версий свои.": "If it is not installed yet, tap “Install OpenCode 2”; progress is shown in the Terminal. Turn the switch off to go back to the old 1.x version: each version has its own chats.",
   "Установить OpenCode 2": "Install OpenCode 2",
   "Go (подписка)": "Go (subscription)"
 }

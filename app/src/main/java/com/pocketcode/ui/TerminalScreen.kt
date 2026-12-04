@@ -93,7 +93,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Официальный OpenCode можно запустить внутри Linux (нужны: Linux включён и «Установить python, git, nodejs» в разделе «Проекты»). Это его собственный клиент, поэтому его бесплатные модели работают так же, как на ПК, но скорость в proot ниже и на телефоне это не проверено.", style = MaterialTheme.typography.bodySmall)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            AssistChip(onClick = { vm.termRun(OpenCodeInstall.command(), 1800) }, label = { Text("Установить OpenCode") })
+                            AssistChip(onClick = { vm.installOc() }, label = { Text("Установить OpenCode") })
                             AssistChip(onClick = { vm.termRun(AndroidSdkInstall.command(), 1500) }, label = { Text("Установить Android SDK") })
                             AssistChip(onClick = { vm.termRun("opencode --version") }, label = { Text("Версия") })
                             AssistChip(onClick = { vm.termRun("opencode models 2>&1 | head -n 40", 300) }, label = { Text("Список моделей") })

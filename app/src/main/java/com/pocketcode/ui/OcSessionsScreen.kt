@@ -67,11 +67,11 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("OpenCode 2 (новая версия, проба)", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Text("OpenCode 2 (основная версия)", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                         AppSwitch(checked = vm.oc2, onCheckedChange = { vm.setOc2Value(it) })
                     }
                     Text(
-                        "Сначала нажми «Установить OpenCode 2», ход виден в Терминале. Беседы и настройки 1.x не меняются: выключи переключатель, и всё вернётся. Пока не работают в 2.x: свой провайдер, окно запроса доступа, сохранённые аккаунты через вход в терминале.",
+                        "Если ещё не установлен, нажми «Установить OpenCode 2», ход виден в Терминале. Выключи переключатель, чтобы вернуться на старую версию 1.x: беседы у версий свои.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedButton(onClick = { vm.installOc2() }, enabled = !vm.termBusy) { Text("Установить OpenCode 2") }

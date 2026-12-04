@@ -18,6 +18,31 @@ class OpenCode2Test {
     }
 
     @Test
+    fun defaultKeepsOldInstallWorking() {
+        assertTrue(OpenCode2.use(null, v2Installed = false, v1Installed = false))
+        assertTrue(!OpenCode2.use(null, v2Installed = false, v1Installed = true))
+        assertTrue(OpenCode2.use(null, v2Installed = true, v1Installed = true))
+        assertTrue(!OpenCode2.use("0", v2Installed = true, v1Installed = false))
+    }
+
+    @Test
+    fun customProviderIsConvertedWithoutKeyInFile() {
+        val v1 = Json.parseToJsonElement("{\"my\":{\"options\":{\"baseURL\":\"https://a/v1\",\"apiKey\":\"secret\"},\"models\":{\"m\":{}}}}") as kotlinx.serialization.json.JsonObject
+        val cfg = OpenCode2.config(false, listOf("/a/*, /b/*"), v1)
+        Json.parseToJsonElement(cfg)
+        assertTrue(cfg.contains("\"providers\"") && cfg.contains("PC_KEY_MY") && !cfg.contains("secret"))
+        assertTrue(cfg.contains("\"/b/*\""))
+        assertEquals("export PC_KEY_MY='secret'; ", OpenCode2.customKeyEnv(v1))
+    }
+
+    @Test
+    fun readsV2Export() {
+        val raw = "{\"messages\":[{\"type\":\"user\",\"text\":\"привет\"},{\"type\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"да\"},{\"type\":\"tool\",\"name\":\"read\"}]}]}"
+        val got = com.pocketcode.ui.OcSessionPick.v2Texts(Json.parseToJsonElement(raw))
+        assertEquals(listOf("user" to "привет", "assistant" to "да", "assistant" to "🔧 read"), got)
+    }
+
+    @Test
     fun configIsValidJson() {
         Json.parseToJsonElement(OpenCode2.config(false, listOf("/etc/a\"b")))
         assertTrue(OpenCode2.config(true, emptyList()).contains("\"resource\":\"*\",\"effect\":\"allow\""))

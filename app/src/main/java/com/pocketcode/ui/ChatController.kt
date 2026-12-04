@@ -912,7 +912,7 @@ class ChatController(
                 }
                 if (!linuxEnabled) chooseLinuxShell(true)
                 freeStartMsg = "Шаг 2 из 3: ставлю OpenCode, это несколько минут. Ход установки виден в Терминале."
-                termRun(OpenCodeInstall.command(), 1800)
+                termRun(installCommandOc(), 1800)
                 while (termBusy) {
                     // Показываем последнюю строку установки: иначе карточка молчит и кажется, что всё зависло
                     val line = term.lastOrNull()?.out?.lines()?.lastOrNull { it.isNotBlank() }
@@ -3008,7 +3008,10 @@ class ChatController(
             // В Alpine нет утилиты script, поэтому псевдотерминал создаём через Python (модуль pty)
             "export TERM=xterm; python3 -c 'import pty,sys; pty.spawn([\"sh\",\"-c\",\"stty cols 80 rows 24 2>/dev/null; \"+sys.argv[1]])' '$q'"
         } else c
-        val real2 = if (linuxActive) proxyEnv() + real else real
+        // Командам opencode в 2.x нужны ключи и конфиг, иначе модели по входу не видны
+        val needsKeys = linuxActive && oc2 && Regex("(^|[;&|]\\s*)opencode\\s+(run|models|stats)\\b").containsMatchIn(real)
+        if (needsKeys) runCatching { writeOc2Config() }
+        val real2 = if (linuxActive) proxyEnv() + (if (needsKeys) oc2KeyEnv() else "") + real else real
         termJob = scope.launch {
             var proc: Process? = null
             val screen = Screen()
@@ -4103,8 +4106,9 @@ class ChatController(
         val rel = "tmp/pc_export_$safe.json"
         val f = File(linuxEnv.rootfs, rel)
         return try {
-            runFull(proxyEnv() + "opencode export '$safe' > /$rel 2>/dev/null", timeoutSec)
-            if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else runFull(proxyEnv() + "opencode export '$safe'", timeoutSec)
+            val export = proxyEnv() + (if (oc2) "opencode session export" else "opencode export") + " '$safe'"
+            runFull("$export > /$rel 2>/dev/null", timeoutSec)
+            if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else runFull(export, timeoutSec)
         } finally {
             runCatching { f.delete() }
         }
@@ -4237,7 +4241,9 @@ class ChatController(
                 try {
                     if (raw.length > ocParseCap()) throw IllegalStateException("big")
                     val texts = mutableListOf<Pair<String?, String>>()
-                    collectTexts(kotlinx.serialization.json.Json.parseToJsonElement(jsonStart(raw)), null, texts)
+                    val tree = kotlinx.serialization.json.Json.parseToJsonElement(jsonStart(raw))
+                    texts.addAll(OcSessionPick.v2Texts(tree))
+                    if (texts.isEmpty()) collectTexts(tree, null, texts)
                     texts
                 } catch (e: Throwable) {
                     val t = scanTexts(if (raw.length > ocParseCap() * 3 / 4) raw.takeLast(ocParseCap() * 3 / 4) else raw)
@@ -5131,12 +5137,18 @@ class ChatController(
     var netProxy by mutableStateOf(settingsStore.rawGet("netProxy") ?: "")
     fun setNetProxyValue(v: String) { netProxy = v.trim(); settingsStore.rawPut("netProxy", v.trim()) }
     /** OpenCode 2 вместо 1.x: включается пользователем, 1.x и его беседы не трогаются. */
-    var oc2 by mutableStateOf(settingsStore.rawGet("oc2") == "1")
-        private set
+    private var oc2Choice by mutableStateOf(settingsStore.rawGet("oc2"))
+    val oc2: Boolean get() = OpenCode2.use(oc2Choice, oc2Installed(), oc1Installed())
+    private fun oc2Installed() = File(linuxEnv.rootfs, OpenCode2.DIR.removePrefix("/") + "/opencode").exists()
+    // 1.x лежит ссылкой внутри Linux, поэтому смотрим имя в папке, а не exists()
+    private fun oc1Installed() = File(linuxEnv.rootfs, "usr/local/bin").list()?.contains("opencode") == true
+    private var oc1Hinted = false
     fun setOc2Value(v: Boolean) {
-        if (running || v == oc2) return
-        oc2 = v
+        if (running) return
+        val same = v == oc2
+        oc2Choice = if (v) "1" else "0"
         settingsStore.rawPut("oc2", if (v) "1" else "0")
+        if (same) return
         // Беседы у версий разные: следующая задача начинает новую
         ocSessionId = null; ocSessionTitle = ""; setOcContinue(false)
         ocSessions = emptyList(); ocModelList = emptyList()
@@ -5144,19 +5156,23 @@ class ChatController(
 
     fun installOc2() = termRun(if (linuxActive) OpenCode2.installCommand() else "echo 'Сначала установи и включи Linux в разделе «Проекты»'", 1800)
 
+    /** Установка той версии, что нужна: 2.x, если пользователь сам не вернулся на 1.x. */
+    private fun installCommandOc() = if (oc2Choice == "0") OpenCodeInstall.command() else OpenCode2.installCommand()
+    fun installOc() = termRun(installCommandOc(), 1800)
+
     /** Всё, что нужно любой команде OpenCode: выбранная версия и прокси. */
     private fun proxyEnv(): String = (if (oc2) OpenCode2.ENV else "") + netEnv()
 
     /** Ключи для OpenCode 2 переменными окружения: в его базу приложение само не пишет. */
     private fun oc2KeyEnv(): String {
         val keys = ocAuthRead().mapValues { ((it.value as? kotlinx.serialization.json.JsonObject)?.get("key") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty() }
-        return OpenCode2.keyEnv(keys, ocModel)
+        return OpenCode2.keyEnv(keys, ocModel) + OpenCode2.customKeyEnv(ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject)
     }
 
     private fun writeOc2Config() {
         val f = File(linuxEnv.rootfs, OpenCode2.HOME.removePrefix("/") + "/config/opencode/opencode.json")
         f.parentFile?.mkdirs()
-        f.writeText(OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList()))
+        f.writeText(OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject))
     }
 
     /** Прокси для программ в Linux (OpenCode, терминал): http://host:port */
@@ -5693,9 +5709,13 @@ class ChatController(
             return
         }
         // Без этой проверки в режиме 2.x молча запустился бы 1.x из общего PATH
-        if (oc2 && !File(linuxEnv.rootfs, OpenCode2.DIR.removePrefix("/") + "/opencode").exists()) {
-            items += UiItem.Error("OpenCode 2 не установлен: «Настройки OpenCode» → «Установить OpenCode 2», или выключи там переключатель.")
+        if (oc2 && !oc2Installed()) {
+            items += UiItem.Error("OpenCode 2 не установлен: ☰ → Терминал → «Установить OpenCode» (или «Настройки OpenCode» → «Установить OpenCode 2»).")
             return
+        }
+        if (!oc2 && oc2Choice == null && !oc1Hinted) {
+            oc1Hinted = true
+            items += UiItem.Notice("Теперь основная версия — OpenCode 2. Пока работает старая: открой «Настройки OpenCode» и нажми «Установить OpenCode 2».")
         }
         if (!isRetry && ocDailyBudget > 0) {
             val n = ocRunsToday()

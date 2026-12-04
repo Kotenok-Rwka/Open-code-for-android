@@ -1,8 +1,12 @@
 package com.pocketcode.ui
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
 /**
- * OpenCode 2 (по выбору пользователя, рядом с 1.x). Ставится в свою папку и держит свои настройки, вход и беседы
- * в /root/.oc2, поэтому установка 1.x и её беседы не меняются: выключил переключатель — всё как было.
+ * OpenCode 2 (основная версия, 1.x остаётся запасной). Ставится в свою папку и держит свои настройки, вход и беседы
+ * в /root/.oc2, поэтому установка 1.x и её беседы не меняются: выключил переключатель — работает 1.x.
  *
  * Отличия 2.x, учтённые здесь: пакет @opencode/cli-linux-*, вход хранится в базе (ключи передаются переменными
  * окружения), права задаются списком "permissions" в конфиге, а не переменной OPENCODE_PERMISSION,
@@ -38,14 +42,51 @@ object OpenCode2 {
         return out.entries.joinToString("") { "export ${it.key}='${it.value.replace("'", "")}'; " }
     }
 
+    /** Что считать выбранным, если пользователь переключатель не трогал: у кого стоит только 1.x, тот не ломается. */
+    fun use(choice: String?, v2Installed: Boolean, v1Installed: Boolean): Boolean = when (choice) {
+        "1" -> true
+        "0" -> false
+        else -> v2Installed || !v1Installed
+    }
+
+    private fun envName(id: String) = "PC_KEY_" + id.uppercase().replace(Regex("[^A-Z0-9]"), "_")
+
+    private fun options(p: kotlinx.serialization.json.JsonElement) = (p as? JsonObject)?.get("options") as? JsonObject
+
+    private fun str(o: JsonObject?, key: String) = (o?.get(key) as? JsonPrimitive)?.content.orEmpty()
+
+    /** Свои провайдеры из конфига 1.x ("provider") в формате 2.x ("providers"). Ключи в файл не пишутся. */
+    fun providers(v1: JsonObject?): JsonObject = JsonObject(
+        v1.orEmpty().mapNotNull { (id, p) ->
+            val url = str(options(p), "baseURL")
+            if (url.isEmpty()) return@mapNotNull null
+            val out = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
+                "name" to JsonPrimitive(id),
+                "package" to JsonPrimitive("@opencode/ai/providers/openai-compatible"),
+                "settings" to JsonObject(mapOf("baseURL" to JsonPrimitive(url))),
+                "models" to ((p as JsonObject)["models"] as? JsonObject ?: JsonObject(emptyMap())),
+            )
+            if (str(options(p), "apiKey").isNotEmpty()) out["env"] = JsonArray(listOf(JsonPrimitive(envName(id))))
+            id to JsonObject(out)
+        }.toMap(),
+    )
+
+    /** Ключи своих провайдеров переменными окружения, имена те же, что в [providers]. */
+    fun customKeyEnv(v1: JsonObject?): String = v1.orEmpty().entries.joinToString("") { (id, p) ->
+        val key = str(options(p), "apiKey")
+        if (key.isEmpty()) "" else "export ${envName(id)}='${key.replace("'", "")}'; "
+    }
+
     /** Конфиг с правами: чтение .env разрешено, вне проекта — всё (allowAll) или только /tmp и [granted]. */
-    fun config(allowAll: Boolean, granted: List<String>): String {
+    fun config(allowAll: Boolean, granted: List<String>, custom: JsonObject? = null): String {
         fun rule(action: String, resource: String, effect: String) =
             "{\"action\":\"$action\",\"resource\":\"" + resource.replace("\\", "").replace("\"", "") + "\",\"effect\":\"$effect\"}"
         val rules = mutableListOf(rule("read", "*.env", "allow"), rule("read", "*.env.*", "allow"))
         rules += rule("external_directory", "*", if (allowAll) "allow" else "ask")
-        if (!allowAll) (listOf("/tmp", "/tmp/*") + granted).distinct().forEach { rules += rule("external_directory", it, "allow") }
-        return "{\"\$schema\":\"https://opencode.ai/config.json\",\"permissions\":[" + rules.joinToString(",") + "]}"
+        if (!allowAll) (listOf("/tmp", "/tmp/*") + granted.flatMap { it.split(", ") }).distinct().forEach { rules += rule("external_directory", it, "allow") }
+        val own = providers(custom)
+        return "{\"\$schema\":\"https://opencode.ai/config.json\",\"permissions\":[" + rules.joinToString(",") + "]" +
+            (if (own.isEmpty()) "" else ",\"providers\":$own") + "}"
     }
 
     private val SCRIPT = """
