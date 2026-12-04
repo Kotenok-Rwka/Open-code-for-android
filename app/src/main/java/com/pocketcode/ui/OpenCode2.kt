@@ -1,0 +1,127 @@
+package com.pocketcode.ui
+
+/**
+ * OpenCode 2 (по выбору пользователя, рядом с 1.x). Ставится в свою папку и держит свои настройки, вход и беседы
+ * в /root/.oc2, поэтому установка 1.x и её беседы не меняются: выключил переключатель — всё как было.
+ *
+ * Отличия 2.x, учтённые здесь: пакет @opencode/cli-linux-*, вход хранится в базе (ключи передаются переменными
+ * окружения), права задаются списком "permissions" в конфиге, а не переменной OPENCODE_PERMISSION,
+ * фоновый сервер в proot не нужен и отключается.
+ */
+object OpenCode2 {
+    const val DIR = "/usr/local/oc2"
+    const val HOME = "/root/.oc2"
+    const val FALLBACK_VERSION = "2.4.4"
+    const val MIN_FREE_KB = 450000
+
+    /** Начало любой команды opencode в режиме 2.x. */
+    const val ENV = "export PATH=$DIR:\"\$PATH\" XDG_DATA_HOME=$HOME/data XDG_CONFIG_HOME=$HOME/config " +
+        "XDG_CACHE_HOME=$HOME/cache XDG_STATE_HOME=$HOME/state OPENCODE_LOG_LEVEL=ERROR; "
+
+    private val keyVars = mapOf(
+        "opencode" to "OPENCODE_API_KEY", "opencode-go" to "OPENCODE_API_KEY", "anthropic" to "ANTHROPIC_API_KEY",
+        "openai" to "OPENAI_API_KEY", "openrouter" to "OPENROUTER_API_KEY", "deepseek" to "DEEPSEEK_API_KEY",
+        "google" to "GOOGLE_GENERATIVE_AI_API_KEY", "groq" to "GROQ_API_KEY",
+    )
+
+    /**
+     * Переменные с ключами из сохранённых в приложении ([keys]: провайдер → ключ). У Zen и Go переменная одна,
+     * поэтому берётся ключ провайдера выбранной модели [model].
+     */
+    fun keyEnv(keys: Map<String, String>, model: String): String {
+        val chosen = model.substringBefore('/', "")
+        val out = LinkedHashMap<String, String>()
+        for ((provider, key) in keys.entries.sortedBy { if (it.key == chosen) 1 else 0 }) {
+            val name = keyVars[provider] ?: continue
+            if (key.isNotBlank()) out[name] = key
+        }
+        return out.entries.joinToString("") { "export ${it.key}='${it.value.replace("'", "")}'; " }
+    }
+
+    /** Конфиг с правами: чтение .env разрешено, вне проекта — всё (allowAll) или только /tmp и [granted]. */
+    fun config(allowAll: Boolean, granted: List<String>): String {
+        fun rule(action: String, resource: String, effect: String) =
+            "{\"action\":\"$action\",\"resource\":\"" + resource.replace("\\", "").replace("\"", "") + "\",\"effect\":\"$effect\"}"
+        val rules = mutableListOf(rule("read", "*.env", "allow"), rule("read", "*.env.*", "allow"))
+        rules += rule("external_directory", "*", if (allowAll) "allow" else "ask")
+        if (!allowAll) (listOf("/tmp", "/tmp/*") + granted).distinct().forEach { rules += rule("external_directory", it, "allow") }
+        return "{\"\$schema\":\"https://opencode.ai/config.json\",\"permissions\":[" + rules.joinToString(",") + "]}"
+    }
+
+    private val SCRIPT = """
+echo "=== OpenCode 2: установка ==="
+fail() { echo "ОШИБКА: §*"; echo "код установки: 1"; exit 1; }
+case "§(uname -m)" in
+  aarch64|arm64) A=arm64 ;;
+  x86_64|amd64) A=x64 ;;
+  *) fail "процессор §(uname -m) не поддерживается" ;;
+esac
+M=""
+if [ -f /etc/alpine-release ] || ldd --version 2>&1 | grep -qi musl; then M="-musl"; fi
+B=""
+if [ "§A" = x64 ] && ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then B="-baseline"; fi
+P="cli-linux-§A§B§M"
+F=§(df -Pk /usr/local 2>/dev/null | awk 'NR==2{print §4}')
+if [ -n "§F" ] && [ "§F" -lt @MINFREE@ ] 2>/dev/null; then fail "мало места: свободно §((F / 1024)) МБ"; fi
+echo ">> системные пакеты"
+if command -v apt-get >/dev/null 2>&1; then
+  apt-get -o APT::Sandbox::User=root update -qq >/dev/null 2>&1
+  DEBIAN_FRONTEND=noninteractive apt-get -o APT::Sandbox::User=root install -y --no-install-recommends curl ca-certificates tar gzip libstdc++6 libgcc-s1 >/dev/null 2>&1
+elif command -v apk >/dev/null 2>&1; then
+  apk add --no-cache curl ca-certificates tar gzip libstdc++ libgcc >/dev/null 2>&1
+fi
+T=/tmp/oc2-install
+mkdir -p "§T" @DIR@ || fail "не создаётся папка"
+DONE=0
+for R in https://registry.npmjs.org https://registry.npmmirror.com; do
+  U="§R/@opencode/§P"
+  V=§(curl -fsSL --connect-timeout 15 --max-time 60 "§U/latest" 2>/dev/null | grep -o '"version"[: ]*"2\.[^"]*"' | head -n 1 | cut -d'"' -f4)
+  [ -n "§V" ] || V="@FALLBACK@"
+  S=§(curl -fsSL --connect-timeout 15 --max-time 60 "§U/§V" 2>/dev/null | grep -o '"shasum"[: ]*"[0-9a-f]*"' | head -n 1 | cut -d'"' -f4)
+  echo ">> скачиваю OpenCode §V (около 90 МБ), источник §R"
+  N=0
+  while [ "§N" -lt 3 ]; do
+    N=§((N + 1))
+    curl -fL --connect-timeout 20 --max-time 400 --speed-limit 2048 --speed-time 60 -C - "§U/-/§P-§V.tgz" -o "§T/§P-§V.tgz" >/dev/null 2>&1 && break
+    echo "   загрузка прервалась (попытка §N из 3)"
+  done
+  if [ -n "§S" ] && [ "§(sha1sum "§T/§P-§V.tgz" 2>/dev/null | cut -d' ' -f1)" != "§S" ]; then
+    echo "   файл не скачался или повреждён"; rm -f "§T/§P-§V.tgz"; continue
+  fi
+  echo ">> распаковываю"
+  tar -xzf "§T/§P-§V.tgz" -O package/bin/opencode > @DIR@/.opencode.new 2>/dev/null
+  [ -s @DIR@/.opencode.new ] || { echo "   в архиве нет программы"; rm -f "§T/§P-§V.tgz"; continue; }
+  chmod 755 @DIR@/.opencode.new
+  mv -f @DIR@/.opencode.new @DIR@/opencode
+  DONE=1
+  break
+done
+rm -rf "§T" @DIR@/.opencode.new
+[ "§DONE" = 1 ] || fail "не удалось скачать, проверь интернет или VPN"
+@ENV@
+W=§(timeout 120 @DIR@/opencode --version 2>&1 | head -n 1)
+case "§W" in
+  *2.*) echo "   запускается: §W" ;;
+  *) fail "не запускается: §W" ;;
+esac
+# без общего фонового сервера: в proot он умирает вместе с командой и следующая ждёт его впустую
+timeout 60 @DIR@/opencode service set disabled true 2>&1 | head -n 3
+echo "код установки: 0"
+""".trimIndent()
+
+    fun installCommand(): String = SCRIPT.replace('§', '$')
+        .replace("@ENV@", ENV)
+        .replace("@DIR@", DIR)
+        .replace("@FALLBACK@", FALLBACK_VERSION)
+        .replace("@MINFREE@", MIN_FREE_KB.toString())
+
+    /** Предупреждение: вход есть, но модель бесплатная (или не выбрана) — её лимит от входа не меняется. */
+    fun freeModelWarning(providers: List<String>, model: String): String? {
+        if (providers.none { it == "opencode" || it == "opencode-go" }) return null
+        val m = model.lowercase()
+        val free = m.isEmpty() || (m.startsWith("opencode/") && (m.contains("free") || m.contains("big-pickle")))
+        if (!free) return null
+        return "⚠ Вход в OpenCode есть, но " + (if (m.isEmpty()) "модель не выбрана (может взяться бесплатная)" else "выбрана бесплатная модель «$model»") +
+            ". У бесплатных моделей свой лимит, вход его не увеличивает. Для подписки Go выбери модель opencode-go/…, для баланса Zen — платную opencode/…."
+    }
+}

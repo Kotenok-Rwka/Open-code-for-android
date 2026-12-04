@@ -18,7 +18,7 @@ object OcStartWatch {
 
     /** Скрипт для Linux: печатает строки «DIAG ключ=значение» и последние строки лога OpenCode. */
     val DIAG_SCRIPT: String = """
-H=/root/.local/share/opencode
+H=§{XDG_DATA_HOME:-/root/.local/share}/opencode
 C=§(curl -s -o /dev/null -m 10 -w '%{http_code}' https://opencode.ai/ 2>/dev/null); echo "DIAG net=§{C:-000}"
 echo "DIAG mem=§(awk '/MemAvailable/ {print int(§2/1024)}' /proc/meminfo 2>/dev/null)"
 echo "DIAG disk=§(df -Pk /root 2>/dev/null | awk 'NR==2{print int(§4/1024)}')"

@@ -2781,7 +2781,7 @@ class ChatController(
             }
             if (linuxEnv.isInstalled()) {
                 step("OpenCode в Linux") {
-                    val v = runFull("opencode --version 2>&1", 40).lines().firstOrNull { it.isNotBlank() && !it.startsWith("[") }.orEmpty()
+                    val v = runFull(proxyEnv() + "opencode --version 2>&1", 40).lines().firstOrNull { it.isNotBlank() && !it.startsWith("[") }.orEmpty()
                     require(v.isNotBlank() && !v.contains("not found", true)) { "не установлен (☰ → Терминал → «Установить OpenCode»)" }
                     "версия $v"
                 }
@@ -2841,6 +2841,7 @@ class ChatController(
             appendLine((if (openCodeMode) "Профиль своего агента (в режиме OpenCode не используется): " else "Провайдер: ") + "${s.provider}, модель: ${s.model}, URL: ${s.baseUrl}")
             appendLine("Контекст: ${s.contextTokens}, шагов: ${s.maxSteps}, автопродолжение: ${s.autoContinue}, кэш: ${s.promptCaching}, без подтверждений: ${s.autoApprove}")
             appendLine("Linux: установлен=${linuxEnv.isInstalled()}, включён=$linuxEnabled; root=$rootEnabled; MCP=${mcpServers.size}; проект: $currentProject")
+            if (openCodeMode) appendLine("Версия OpenCode: " + if (oc2) "2" else "1")
             appendLine("Расход сегодня: ${usageToday().let { "вход ${it[0]}, выход ${it[1]}, кэш ${it[2]}, запросов ${it[3]}" }}")
             if (checks.isNotEmpty()) {
                 appendLine()
@@ -4102,8 +4103,8 @@ class ChatController(
         val rel = "tmp/pc_export_$safe.json"
         val f = File(linuxEnv.rootfs, rel)
         return try {
-            runFull("opencode export '$safe' > /$rel 2>/dev/null", timeoutSec)
-            if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else runFull("opencode export '$safe'", timeoutSec)
+            runFull(proxyEnv() + "opencode export '$safe' > /$rel 2>/dev/null", timeoutSec)
+            if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else runFull(proxyEnv() + "opencode export '$safe'", timeoutSec)
         } finally {
             runCatching { f.delete() }
         }
@@ -4171,7 +4172,7 @@ class ChatController(
         ocSessionsMsg = "Загружаю список…"
         scope.launch {
             val raw = try {
-                ocViaFile("opencode session list --format json -n $ocListLimit", "list", 120)
+                ocViaFile(proxyEnv() + "opencode session list --format json -n $ocListLimit", "list", 120)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -4200,7 +4201,7 @@ class ChatController(
         if (ocSessionsBusy) return
         ocSessionsBusy = true
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { shell.run("opencode session delete '${id.replace("'", "")}' 2>&1", workspace.root, 60) } }
+            runCatching { withContext(Dispatchers.IO) { shell.run(proxyEnv() + "opencode session delete '${id.replace("'", "")}' 2>&1", workspace.root, 60) } }
             if (ocSessionId == id) { ocSessionId = null; ocSessionTitle = "" }
             ocSessionsBusy = false
             refreshOcSessions()
@@ -5129,8 +5130,37 @@ class ChatController(
         private set
     var netProxy by mutableStateOf(settingsStore.rawGet("netProxy") ?: "")
     fun setNetProxyValue(v: String) { netProxy = v.trim(); settingsStore.rawPut("netProxy", v.trim()) }
+    /** OpenCode 2 вместо 1.x: включается пользователем, 1.x и его беседы не трогаются. */
+    var oc2 by mutableStateOf(settingsStore.rawGet("oc2") == "1")
+        private set
+    fun setOc2Value(v: Boolean) {
+        if (running || v == oc2) return
+        oc2 = v
+        settingsStore.rawPut("oc2", if (v) "1" else "0")
+        // Беседы у версий разные: следующая задача начинает новую
+        ocSessionId = null; ocSessionTitle = ""; setOcContinue(false)
+        ocSessions = emptyList(); ocModelList = emptyList()
+    }
+
+    fun installOc2() = termRun(if (linuxActive) OpenCode2.installCommand() else "echo 'Сначала установи и включи Linux в разделе «Проекты»'", 1800)
+
+    /** Всё, что нужно любой команде OpenCode: выбранная версия и прокси. */
+    private fun proxyEnv(): String = (if (oc2) OpenCode2.ENV else "") + netEnv()
+
+    /** Ключи для OpenCode 2 переменными окружения: в его базу приложение само не пишет. */
+    private fun oc2KeyEnv(): String {
+        val keys = ocAuthRead().mapValues { ((it.value as? kotlinx.serialization.json.JsonObject)?.get("key") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty() }
+        return OpenCode2.keyEnv(keys, ocModel)
+    }
+
+    private fun writeOc2Config() {
+        val f = File(linuxEnv.rootfs, OpenCode2.HOME.removePrefix("/") + "/config/opencode/opencode.json")
+        f.parentFile?.mkdirs()
+        f.writeText(OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList()))
+    }
+
     /** Прокси для программ в Linux (OpenCode, терминал): http://host:port */
-    private fun proxyEnv(): String {
+    private fun netEnv(): String {
         val v = netProxy.trim().replace("'", "")
         // Лимит частоты: Claude Code ходит к Anthropic через локальный ограничитель (если адрес не задан вручную)
         val rate = if (rpmLimit > 0) "[ -z \"\$ANTHROPIC_BASE_URL\" ] && export ANTHROPIC_BASE_URL='${rateWrapUrl("https://api.anthropic.com")}'; " else ""
@@ -5153,6 +5183,8 @@ class ChatController(
     private var ocAllowSession = false
     private var ocRetryPrompt: String? = null
     private val permRegex = Regex("""permission requested: (\w+) \(([^)]+)\); auto-rejecting""")
+
+    private fun oc2Keys(): String = if (oc2) oc2KeyEnv() else ""
 
     private fun ocPermEnv(): String {
         return "export OPENCODE_PERMISSION='" + OpenCodePerm.json(ocExtMode == "allow" || ocAllowSession, ocGranted.toList()) + "'; "
@@ -5563,7 +5595,7 @@ class ChatController(
         if (ocModelsBusy || !linuxActive) return
         ocModelsBusy = true
         scope.launch {
-            val raw = runCatching { runFull("opencode models", 90) }.getOrDefault("")
+            val raw = runCatching { runFull(proxyEnv() + oc2Keys() + "opencode models", 90) }.getOrDefault("")
             ocModelList = raw.lines().map { it.trim() }.filter { it.contains('/') && !it.contains(' ') }.sorted()
             ocModelsBusy = false
         }
@@ -5609,7 +5641,8 @@ class ChatController(
             return true
         }
         val id = str(part, "id") ?: (str(part, "type") + items.size)
-        when (str(part, "type")) {
+        // OpenCode 2 может не повторять тип внутри part: тогда берём тип самого события
+        when (str(part, "type") ?: if (type == "tool_use") "tool" else type) {
             "step-start", "step_start" -> onStage?.invoke("модель отвечает", "")
             "step-finish", "step_finish" -> {
                 ocSteps++
@@ -5659,6 +5692,11 @@ class ChatController(
             items += UiItem.Error("Режим OpenCode работает только в Linux: включи его и установи в разделе «Проекты», затем «Терминал» → «Установить OpenCode».")
             return
         }
+        // Без этой проверки в режиме 2.x молча запустился бы 1.x из общего PATH
+        if (oc2 && !File(linuxEnv.rootfs, OpenCode2.DIR.removePrefix("/") + "/opencode").exists()) {
+            items += UiItem.Error("OpenCode 2 не установлен: «Настройки OpenCode» → «Установить OpenCode 2», или выключи там переключатель.")
+            return
+        }
         if (!isRetry && ocDailyBudget > 0) {
             val n = ocRunsToday()
             if (n >= ocDailyBudget) {
@@ -5672,7 +5710,6 @@ class ChatController(
         if (!isRetry) { items += UiItem.User(shown, 0, System.currentTimeMillis()); ocRetries = 0; ocSwitchTries = 0; ocFbUsed = false; ocAddLong("ocRuns", System.currentTimeMillis(), 300); accBump(false) }
         val reply = UiItem.Assistant("⏳ OpenCode запускается и думает… (в Linux на телефоне первый ответ может идти минуту)", System.currentTimeMillis())
         items += reply
-        val idx = items.lastIndex
         var placeholder = true
         streamingIndex = null
         lastRunFailed = false
@@ -5692,7 +5729,11 @@ class ChatController(
             else -> ""
         }
         val cards = ocCards
-        val cmd = proxyEnv() + perm + "opencode run --print-logs --log-level ERROR" + (if (cards) " --format json" else "") + resume + model + " " + q
+        if (!isRetry) { refreshOcProviders(); OpenCode2.freeModelWarning(ocProviders, ocModel.trim())?.let { items.add(items.lastIndex, UiItem.Notice(it)) } }
+        val replyAt = items.indexOfFirst { it === reply }
+        val run = if (oc2) "opencode run --standalone --print-logs" else "opencode run --print-logs --log-level ERROR"
+        val cmd = proxyEnv() + oc2Keys() + (if (oc2) "" else perm) + run + (if (cards) " --format json" else "") + resume + model + " " + q
+        val idx = replyAt
         val myRun = ++runId
         val runStart = System.currentTimeMillis()
         var retryScheduled = false
@@ -5701,6 +5742,7 @@ class ChatController(
             var proc: Process? = null
             try {
                 if (!isRetry) runCatching { snapshots.create(currentProject, workspace.root, prompt) }
+                if (oc2) runCatching { withContext(Dispatchers.IO) { writeOc2Config() } }
                 // Зависшие процессы opencode от прошлых запусков держат блокировку базы и новые запуски молчат: убираем их (если не идёт другая вкладка)
                 if ((app as? com.pocketcode.PocketCodeApp)?.tabs?.any { it !== this@ChatController && it.running } != true) {
                     runCatching { withContext(Dispatchers.IO) { linuxShell.run("pkill -9 -f '[o]pencode' ; true", workspace.root, 8) } }

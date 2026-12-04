@@ -63,6 +63,21 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
     }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           item { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (settings) {
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("OpenCode 2 (новая версия, проба)", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        AppSwitch(checked = vm.oc2, onCheckedChange = { vm.setOc2Value(it) })
+                    }
+                    Text(
+                        "Сначала нажми «Установить OpenCode 2», ход виден в Терминале. Беседы и настройки 1.x не меняются: выключи переключатель, и всё вернётся. Пока не работают в 2.x: свой провайдер, окно запроса доступа, сохранённые аккаунты через вход в терминале.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(onClick = { vm.installOc2() }, enabled = !vm.termBusy) { Text("Установить OpenCode 2") }
+                }
+            }
+            }
             if (!settings) {
             Text(
                 "Это беседы самого OpenCode (хранятся внутри Linux). Выбери беседу, и новые сообщения в режиме OpenCode продолжат её, а переписка покажется в чате.",
@@ -234,6 +249,11 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                             }
                         }
                     } else Text("Подключённых ключей нет.", style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("opencode" to "Zen", "opencode-go" to "Go (подписка)").forEach { (v, l) ->
+                            androidx.compose.material3.FilterChip(selected = provider == v, onClick = { provider = v }, label = { Text(l) })
+                        }
+                    }
                     androidx.compose.material3.OutlinedTextField(
                         value = provider, onValueChange = { provider = it }, singleLine = true,
                         label = { Text("Провайдер (opencode, deepseek, openai…)") }, modifier = Modifier.fillMaxWidth(),

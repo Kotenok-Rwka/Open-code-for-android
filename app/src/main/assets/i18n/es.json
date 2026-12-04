@@ -3881,5 +3881,9 @@
   "(\\d+([.,]\\d+)?)\\s*(доллар[а-яё]*|usd|\\$)\\s*(в|to)\\s*(рубл[а-яё]*|rub|р)": "(\\d+([.,]\\d+)?)\\s*(доллар[а-яё]*|usd|\\$)\\s*(в|to)\\s*(рубл[а-яё]*|rub|р)",
   "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)",
   "Связь оборвалась ({0}), докачиваю: попытка {0} из {0}…": "Se cortó la conexión ({0}), reanudando: intento {0} de {0}…",
-  "Файл скачался не полностью, нажми ещё раз": "El archivo no se descargó por completo, pulsa de nuevo"
+  "Файл скачался не полностью, нажми ещё раз": "El archivo no se descargó por completo, pulsa de nuevo",
+  "OpenCode 2 (новая версия, проба)": "OpenCode 2 (versión nueva, prueba)",
+  "Сначала нажми «Установить OpenCode 2», ход виден в Терминале. Беседы и настройки 1.x не меняются: выключи переключатель, и всё вернётся. Пока не работают в 2.x: свой провайдер, окно запроса доступа, сохранённые аккаунты через вход в терминале.": "Primero pulsa «Instalar OpenCode 2»; el progreso se ve en el Terminal. Los chats y ajustes de 1.x no cambian: apaga el interruptor y todo vuelve. En 2.x aún no funcionan: proveedor propio, ventana de solicitud de acceso, cuentas guardadas con inicio de sesión en el terminal.",
+  "Установить OpenCode 2": "Instalar OpenCode 2",
+  "Go (подписка)": "Go (suscripción)"
 }
