@@ -54,6 +54,8 @@ data class SessionMeta(
     val updatedAt: Long,
     val project: String = "",
     val pinned: Boolean = false,
+    /** true — ход агента в этом чате оборвался (процесс убила система): при старте его надо продолжить. */
+    val unfinished: Boolean = false,
 )
 
 @Serializable
@@ -64,7 +66,18 @@ data class SessionData(
     val items: List<UiItem>,
     val history: List<Message>,
     val project: String = "",
+    /** true — агент работал, когда процесс оборвался. По этой метке запуск продолжается после старта. */
+    val unfinished: Boolean = false,
 )
+
+/**
+ * Ход, который оборвала система: самый свежий чат с меткой «не закончен».
+ * Чаты старше суток не подхватываем — это уже не задача в работе.
+ */
+fun interruptedSession(list: List<SessionMeta>, now: Long): SessionMeta? =
+    list.filter { it.unfinished && now - it.updatedAt <= RESUME_MAX_AGE_MS }.maxByOrNull { it.updatedAt }
+
+private const val RESUME_MAX_AGE_MS = 24 * 3_600_000L
 
 /** Хранит сессии в файлах: index.json (список) и <id>.json (содержимое). */
 class SessionStore(private val dir: File) {
@@ -96,7 +109,7 @@ class SessionStore(private val dir: File) {
             writeAtomic(File(dir, "${data.id}.json"), json.encodeToString(data))
             val old = list()
             val pinned = old.firstOrNull { it.id == data.id }?.pinned ?: false
-            val index = old.filter { it.id != data.id } + SessionMeta(data.id, data.title, data.updatedAt, data.project, pinned)
+            val index = old.filter { it.id != data.id } + SessionMeta(data.id, data.title, data.updatedAt, data.project, pinned, data.unfinished)
             writeAtomic(indexFile, json.encodeToString(index))
         }
     }

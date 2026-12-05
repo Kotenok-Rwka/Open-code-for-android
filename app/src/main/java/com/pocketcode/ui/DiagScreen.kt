@@ -116,10 +116,10 @@ fun DiagScreen(vm: ChatController, onBack: () -> Unit) {
             }
             if (vm.cleanupDays > 0) OutlinedButton(onClick = { dScope.launch { cleanMsg = vm.cleanupOld(vm.cleanupDays); storage = vm.storageUsage() } }, modifier = Modifier.fillMaxWidth()) { Text("Очистить сейчас") }
             OutlinedButton(
-                onClick = { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } },
+                onClick = { com.pocketcode.BatteryOptimization.requestExemption(context) },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Не усыплять приложение в фоне (экономия батареи)") }
-            Text("Если Android «усыпляет» PocketCode при выключенном экране, задачи обрываются. Здесь выбери PocketCode и «Не оптимизировать».", style = MaterialTheme.typography.labelSmall)
+            Text("Если Android «усыпляет» PocketCode при выключенном экране, задачи обрываются. Откроется системный запрос — разреши работу без ограничений («Не оптимизировать» / «Без ограничений»).", style = MaterialTheme.typography.labelSmall)
             if (storage != null) Text("Linux можно облегчить в «Терминале»: npm cache clean --force, apk cache clean. Беседы OpenCode удаляются на экране «Диалоги OpenCode».", style = MaterialTheme.typography.labelSmall)
 
             Text("Расход токенов", style = MaterialTheme.typography.titleMedium)

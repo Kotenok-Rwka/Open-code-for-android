@@ -87,6 +87,9 @@ class AgentService : Service() {
         }
         handler.removeCallbacks(heartbeat)
         handler.postDelayed(heartbeat, HEARTBEAT_MS)
+        // intent == null — сервис подняла система после убийства процесса. Без этого
+        // прерванный ход агента остался бы висеть до открытия приложения: подхватываем сразу.
+        if (intent == null) runCatching { (application as PocketCodeApp).controller.resumeInterrupted() }
         // STICKY: система восстановит сервис, если убьёт при нехватке памяти.
         return START_STICKY
     }

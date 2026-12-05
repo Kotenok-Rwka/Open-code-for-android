@@ -123,6 +123,7 @@ import com.pocketcode.session.SessionStore
 import com.pocketcode.session.SnapshotMeta
 import com.pocketcode.session.SnapshotStore
 import com.pocketcode.session.UiItem
+import com.pocketcode.session.interruptedSession
 import com.pocketcode.tools.AndroidShell
 import com.pocketcode.tools.BashTool
 import com.pocketcode.tools.EditFileTool
@@ -2241,8 +2242,9 @@ class ChatController(
         }
     }
 
-    private fun loadInto(id: String) {
-        val data = sessions.load(id) ?: return
+    /** Возвращает false, если чата нет или он не прочитался. */
+    private fun loadInto(id: String): Boolean {
+        val data = sessions.load(id) ?: return false
         items.clear()
         // Недовыполненные вызовы после падения процесса помечаем как прерванные
         items.addAll(
@@ -2255,6 +2257,35 @@ class ChatController(
         currentId = data.id
         updateContextUsage()
         streamingIndex = null
+        return true
+    }
+
+    /** true — оборванный ход уже подхватили: второй раз его не продолжаем. */
+    private var resumed = false
+
+    /**
+     * Подхватывает ход, который оборвала система, убив процесс: открывает его чат и,
+     * если включено автопродолжение, просит модель довести задачу до конца.
+     * Вызывается из init и из сервиса; повторный вызов ничего не делает.
+     * Возвращает true, если такой ход был.
+     */
+    fun resumeInterrupted(): Boolean {
+        if (resumed || isTab) return false
+        resumed = true
+        val meta = interruptedSession(sessionList, System.currentTimeMillis()) ?: return false
+        val project = projectOf(meta)
+        if (project != currentProject) switchTo(project)
+        if (!loadInto(meta.id)) return false
+        items += UiItem.Notice(
+            "Приложение было закрыто системой во время работы, задача не потеряна: " +
+                if (settings.autoContinue) "продолжаю с того места, где остановился."
+                else "напиши «продолжай», чтобы дописать её.",
+        )
+        // Метку снимаем до продолжения (старт хода поставит её заново) и дожидаемся записи:
+        // иначе сохранение с меткой могло бы лечь на диск последним.
+        val saved = persist()
+        if (settings.autoContinue) scope.launch { saved?.join(); send(RESUME_PROMPT, auto = true) }
+        return true
     }
 
     /** Ветка беседы (идея дерева сообщений Agora): сохраняет копию всей ленты на момент сообщения. */
@@ -2294,18 +2325,22 @@ class ChatController(
         items += UiItem.Notice("Открыта ветка. Оригинал беседы остался в «Сессиях».")
     }
 
-    private fun persist() {
+    /** Сохраняет текущий чат; Job возвращается, чтобы при необходимости дождаться записи. */
+    private fun persist(): Job? {
         // Каждая вкладка пишет OC-сессию под своим проектом — иначе при параллельной работе
         // в двух проектах беседа одного проекта перезаписывает другой.
         settingsStore.rawPut("ocSess|" + currentProject, ocSessionId.orEmpty() + "\u001f" + ocSessionTitle)
         updateContextUsage()
-        val id = currentId ?: return
+        val id = currentId ?: return null
         val title = (items.firstOrNull { it is UiItem.User } as? UiItem.User)?.text
             ?.replace('\n', ' ')?.take(60) ?: "Новый чат"
         val data = SessionData(
             id, title, System.currentTimeMillis(), items.toList(), history.toList(), currentProject,
+            // Метка «ход не закончен» переживает смерть процесса: по ней запуск продолжается
+            // после старта приложения (см. resumeInterrupted), а не пропадает вместе с ним.
+            unfinished = running,
         )
-        scope.launch {
+        return scope.launch {
             sessions.save(data)
             sessionList = sessions.list()
         }
@@ -2423,6 +2458,22 @@ class ChatController(
         keepScreenOn = v
         settingsStore.rawPut("keepScreenOn", if (v) "1" else "0")
         if (v) startService() else stopService()
+    }
+
+    /** Один раз предлагаем снять оптимизацию батареи: иначе Android обрывает задачу в фоне. */
+    var batteryHint by mutableStateOf(false)
+        private set
+
+    fun offerBatteryExemption() {
+        if (batteryHint || settingsStore.rawGet("battHintDone") == "1") return
+        settingsStore.rawPut("battHintDone", "1")  // спрашиваем один раз
+        if (com.pocketcode.BatteryOptimization.isRestricted(app)) batteryHint = true
+    }
+
+    /** open = true — сразу открыть системный запрос исключения. */
+    fun answerBatteryHint(open: Boolean) {
+        batteryHint = false
+        if (open) com.pocketcode.BatteryOptimization.requestExemption(app)
     }
 
     var cavemanEnabled by mutableStateOf(settingsStore.rawGet("cavemanOn") == "1")
@@ -4392,7 +4443,17 @@ class ChatController(
 
     // ---------- движок OpenCode (официальный клиент внутри Linux) ----------
 
-    var openCodeMode by mutableStateOf(false)
+    /**
+     * Режим OpenCode переживает перезапуск процесса: иначе прерванная задача после старта
+     * продолжилась бы уже другим агентом, а ссылка на беседу OpenCode затёрлась бы.
+     */
+    private var openCodeModeState by mutableStateOf(if (isTab) false else settingsStore.rawGet("openCodeMode") == "1")
+    var openCodeMode: Boolean
+        get() = openCodeModeState
+        set(value) {
+            openCodeModeState = value
+            if (!isTab) settingsStore.rawPut("openCodeMode", if (value) "1" else "0")
+        }
     var ocModel by mutableStateOf(settingsStore.rawGet("ocModel") ?: "")
     private var ocContinue = settingsStore.rawGet("ocContinue|" + currentProject)?.let { it == "1" }
         ?: (if (isTab) false else settingsStore.rawGet("ocContinue") == "1")
@@ -5733,6 +5794,7 @@ class ChatController(
         var placeholder = true
         streamingIndex = null
         lastRunFailed = false
+        offerBatteryExemption()
         running = true
         runCatching { com.pocketcode.QuickStatusWidget.refresh(app) }
         persist()
@@ -6079,6 +6141,7 @@ class ChatController(
         items += UiItem.User(trimmed, images.size, System.currentTimeMillis())
         streamingIndex = null
         lastRunFailed = false
+        offerBatteryExemption()
         running = true
         runCatching { com.pocketcode.QuickStatusWidget.refresh(app) }
         persist()
@@ -6125,8 +6188,8 @@ class ChatController(
         if (!running) return
         notes.clear()
         markPendingInterrupted()
+        // cancelRun() сам сохранит чат уже без метки «ход не закончен».
         cancelRun()
-        persist()
     }
 
     /** Ротация ключей при 429/401: запоминаем, какой профиль был использован последним. */
@@ -6192,6 +6255,7 @@ class ChatController(
     }
 
     private fun cancelRun() {
+        val wasRunning = running
         workers.cancelAll()
         runId++
         job?.cancel()
@@ -6204,6 +6268,9 @@ class ChatController(
         approval?.result?.complete(false)
         approval = null
         stopService()
+        // Ход отменён пользователем — это завершённый ход: сохраняем его без метки
+        // «не закончен», иначе после перезапуска он бы продолжился сам.
+        if (wasRunning) persist()
     }
 
     private fun markPendingInterrupted() {
@@ -6719,9 +6786,14 @@ class ChatController(
         // Все свойства класса уже инициализированы: можно трогать состояние Compose.
         if (!isTab) scope.launch { runCatching { cleanupOld(cleanupDays) } }
         refreshProjects()
+        // Проект и его беседа OpenCode восстанавливаются после перезапуска процесса, иначе
+        // первый же persist() перезаписал бы сохранённую беседу пустой и она бы потерялась.
+        loadOcProject()
         sessionList = sessions.list()
         refreshBranches()
-        if (!settings.freshOnStart && !isTab) {
+        // Оборванный ход подхватываем всегда, даже при «Новый чат при запуске»:
+        // иначе работа, ради которой приложение оставили в фоне, пропадает.
+        if (!resumeInterrupted() && !isTab && !settings.freshOnStart) {
             sessionList.firstOrNull { projectOf(it) == currentProject }?.let { loadInto(it.id) }
         }
     }
@@ -6751,5 +6823,6 @@ class ChatController(
     companion object {
         private val serviceUsers = java.util.concurrent.atomic.AtomicInteger(0)
         private const val BRANCH_PREFIX = "🌿 "
+        private const val RESUME_PROMPT = "Продолжай с того места, где остановился, и доведи задачу до конца."
     }
 }

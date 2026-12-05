@@ -480,6 +480,21 @@ fun ChatScreen(
                     dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Продолжить работу") } },
                 )
             }
+            if (vm.batteryHint) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { vm.answerBatteryHint(false) },
+                    title = { Text("Запретить Android усыплять PocketCode?") },
+                    text = {
+                        Text(
+                            "Служба с уведомлением и пробуждение процессора включены, но при экономии батареи " +
+                                "Android всё равно может заснуть и оборвать долгую задачу. Открою нужный экран настроек: " +
+                                "выбери PocketCode → «Не оптимизировать» (у некоторых прошивок — «Без ограничений»).",
+                        )
+                    },
+                    confirmButton = { TextButton(onClick = { vm.answerBatteryHint(true) }) { Text("Открыть настройку") } },
+                    dismissButton = { TextButton(onClick = { vm.answerBatteryHint(false) }) { Text("Позже") } },
+                )
+            }
             if (showQueue) {
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { showQueue = false; editIndex = -1 },
