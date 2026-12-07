@@ -3466,6 +3466,12 @@ class ChatController(
             "Экспериментально. Нужен Node 22 или новее (в нашем Alpine 3.20 только Node 20, ниже есть кнопка обновления) и ключ API модели для поиска: OpenRouter, OpenCode Zen и др. Подробности: jg --help в терминале.",
             "## jevgrep (jg)\nКоманда `jg` ищет код по смыслу. Один раз выполни `jg --help`, затем вместо перебора файлов задавай `jg` вопрос о том, где в проекте находится нужная логика: она вернёт файлы и фрагменты кода. Для работы нужен ключ API, настроенный пользователем.",
         ),
+        ExtraTool(
+            "forma", "Forma (3D-модели)",
+            "Делает 3D-модели и чертежи по короткому скрипту. Агент пишет описание, Forma собирает модель и сохраняет в glb, step, stl и другие форматы. Нужна только для 3D-задач.",
+            "Необязательно. Ставится в Linux приложения через npm (пара мегабайт), нужен Node 18 или новее: встроенного хватает. Если не запустилась, нажми «Проверить» и пришли ответ в группу.",
+            "## Forma (3D-модели)\nВ Linux установлена команда `forma`: она собирает 3D-модели по короткому скрипту на языке Forma-Pipe. Используй её, только когда пользователь просит 3D-модель, деталь или чертёж. Один раз выполни `forma spec` (краткий справочник языка), затем напиши скрипт и запусти `forma eval --strict --out model.glb --render preview.png script.forma`. Список команд и форматов экспорта: `forma --help`.",
+        ),
     )
 
     val toolStatus = androidx.compose.runtime.mutableStateMapOf<String, String>()
@@ -3513,6 +3519,16 @@ class ChatController(
             "jevgrep" to "check" -> ver.format("jg --version || jg --help") to 60L
             "jevgrep" to "node22" -> node22Command() to 3000L
             "jevgrep" to "remove" -> "npm uninstall -g @dzhng/jevgrep 2>&1 | tail -n 3; echo PC_OK" to 300L
+            // Forma: пакет без зависимостей, нужен Node 18+, поэтому встроенного Node хватает.
+            "forma" to "install" -> ("command -v node >/dev/null || " + com.pocketcode.linux.LinuxPkgs.install(rootFsChoice, "nodejs", "npm") + " >/dev/null 2>&1; NV=${'$'}(node -v 2>/dev/null | sed 's/^v\\([0-9]*\\).*/\\1/'); " +
+                "if [ -z \"${'$'}NV\" ] || [ \"${'$'}NV\" -lt 18 ]; then echo \"Нужен Node 18 или новее, сейчас: ${'$'}{NV:-нет}\"; exit 0; fi; " +
+                "npm install -g forma-3d 2>&1 | tail -n 20; " +
+                "BIN=${'$'}(npm root -g)/forma-3d/bin; " +
+                "for f in \"${'$'}BIN\"/*; do [ -f \"${'$'}f\" ] && chmod +x \"${'$'}f\" 2>/dev/null; done; " +
+                "command -v forma >/dev/null || ln -sf \"${'$'}BIN/forma.mjs\" /usr/local/bin/forma 2>/dev/null; " +
+                ver.format("forma spec || forma --help")) to 900L
+            "forma" to "check" -> ver.format("forma spec || forma --help") to 60L
+            "forma" to "remove" -> "npm uninstall -g forma-3d 2>&1 | tail -n 3; echo PC_OK" to 300L
             else -> "echo неизвестное действие" to 10L
         }
     }

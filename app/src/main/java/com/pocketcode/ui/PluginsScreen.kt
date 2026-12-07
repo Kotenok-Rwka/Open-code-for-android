@@ -218,6 +218,7 @@ fun PluginsScreen(vm: ChatController, onBack: () -> Unit) {
                 "Бесплатные программы, которые помогают агенту быстрее находить нужный код и не перечитывать лишнее. Они ставятся в Linux приложения и подключаются к агенту сами. Работает только в режиме «bash в Linux» (Ещё → Среда Linux).",
                 style = MaterialTheme.typography.bodySmall,
             )
+            Text("Здесь же лежат необязательные программы для особых задач, например Forma для 3D-моделей.", style = MaterialTheme.typography.bodySmall)
             vm.extraTools.forEach { t ->
                 val busy = vm.toolBusy == t.id
                 AppCard(Modifier.fillMaxWidth()) {

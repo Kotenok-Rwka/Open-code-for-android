@@ -3885,5 +3885,11 @@
   "OpenCode 2 (основная версия)": "OpenCode 2 (versión principal)",
   "Если ещё не установлен, нажми «Установить OpenCode 2», ход виден в Терминале. Выключи переключатель, чтобы вернуться на старую версию 1.x: беседы у версий свои.": "Si aún no está instalado, pulsa «Instalar OpenCode 2»; el progreso se ve en el Terminal. Apaga el interruptor para volver a la versión antigua 1.x: cada versión tiene sus propios chats.",
   "Установить OpenCode 2": "Instalar OpenCode 2",
-  "Go (подписка)": "Go (suscripción)"
+  "Go (подписка)": "Go (suscripción)",
+  "Другие проекты автора выходят в его канале в Telegram. Подписывайся, если интересно.": "Los demás proyectos del autor salen en su canal de Telegram. Suscríbete si te interesa.",
+  "Канал автора": "Canal del autor",
+  "Forma (3D-модели)": "Forma (modelos 3D)",
+  "Делает 3D-модели и чертежи по короткому скрипту. Агент пишет описание, Forma собирает модель и сохраняет в glb, step, stl и другие форматы. Нужна только для 3D-задач.": "Crea modelos 3D y planos a partir de un script corto. El agente escribe la descripción, Forma construye el modelo y lo guarda en glb, step, stl y otros formatos. Solo hace falta para tareas 3D.",
+  "Необязательно. Ставится в Linux приложения через npm (пара мегабайт), нужен Node 18 или новее: встроенного хватает. Если не запустилась, нажми «Проверить» и пришли ответ в группу.": "Opcional. Se instala en el Linux de la aplicación mediante npm (un par de megabytes) y requiere Node 18 o superior: basta con el integrado. Si no se inició, pulsa «Comprobar» y envía la respuesta al grupo.",
+  "Здесь же лежат необязательные программы для особых задач, например Forma для 3D-моделей.": "Aquí también hay programas opcionales para tareas especiales, por ejemplo Forma para modelos 3D."
 }

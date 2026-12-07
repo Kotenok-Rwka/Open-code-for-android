@@ -266,6 +266,14 @@ fun WelcomeCard(vm: ChatController, onOpenLearn: () -> Unit = {}, onOpenSettings
                 "Вопросы и идеи: группа в Telegram. Пиши, что добавить и что доработать.",
                 style = MaterialTheme.typography.bodySmall, color = onText.copy(alpha = 0.85f),
             )
+            val ctxChannel = androidx.compose.ui.platform.LocalContext.current
+            Text(
+                "Другие проекты автора выходят в его канале в Telegram. Подписывайся, если интересно.",
+                style = MaterialTheme.typography.bodySmall, color = onText.copy(alpha = 0.85f),
+            )
+            androidx.compose.material3.OutlinedButton(
+                onClick = { runCatching { ctxChannel.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/Rwka_dev")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } },
+            ) { Text("Канал автора") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onOpenGroup) { Text("Открыть группу") }
                 TextButton(onClick = { vm.hideWelcome() }) { Text("Скрыть") }
