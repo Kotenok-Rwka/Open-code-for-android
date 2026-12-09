@@ -1789,7 +1789,8 @@ class App:
     def build_hooks(self, page):
         self.label(page, "Хуки: shell-команды до и после вызова инструмента агентом.", 10, TEXT, "bold").pack(anchor="w")
         self.label(page, "Переменные: PC_TOOL, PC_ARGS, PC_PROJECT, PC_SESSION, PC_RESULT (для «после»). "
-                          "Команда выполняется в папке проекта, таймаут 30 с. Это обычный shell: ставь только свой код.",
+                          "В Windows это cmd: подставляй %PC_TOOL%. Команда выполняется в папке проекта, таймаут 30 с. "
+                          "Это обычный shell: ставь только свой код.",
                    9, MUTED, wrap=900).pack(anchor="w", pady=(2, 10))
         self.label(page, "Перед инструментом (before_tool)", 9, MUTED).pack(anchor="w")
         r1 = tk.Frame(page, bg=BG)

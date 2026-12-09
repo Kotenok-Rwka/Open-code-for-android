@@ -184,7 +184,10 @@ class DesktopLogicTest(unittest.TestCase):
         self.assertEqual(len(self.m.messages_for(src["id"])), 2)
 
     def test_run_hook_executes_command(self):
-        self.m.save_json(self.m.HOOKS, {"before_tool": "echo hook-$PC_TOOL"})
+        # Хук идёт через shell платформы, поэтому синтаксис $VAR в cmd.exe не раскрывается.
+        # Проверяем сам факт передачи PC_TOOL, а не особенности шелла.
+        hook = '"%s" -c "import os; print(\'hook-\' + os.environ[\'PC_TOOL\'])"' % sys.executable
+        self.m.save_json(self.m.HOOKS, {"before_tool": hook})
         run = self._run()
         self.assertEqual(self.m.run_hook("before_tool", run, "read_file", {"path": "a"}), "hook-read_file")
         self.assertEqual(self.m.run_hook("after_tool", run, "read_file", {}), "")
