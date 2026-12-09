@@ -60,6 +60,8 @@ class PocketCodeApp : Application() {
         if (i <= 0 || i >= tabs.size) return
         tabs[i].stop()
         tabs.removeAt(i)
-        activeTab = activeTab.coerceAtMost(tabs.lastIndex).let { if (it >= i) (it - 1).coerceAtLeast(0) else it }
+        // Сначала сдвигаем активный индекс, потом клампим: иначе при закрытии вкладки перед активной выбирается чужая.
+        if (activeTab > i) activeTab -= 1
+        activeTab = activeTab.coerceIn(0, tabs.lastIndex)
     }
 }

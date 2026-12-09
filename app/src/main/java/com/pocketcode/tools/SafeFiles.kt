@@ -37,8 +37,10 @@ object SafeFiles {
         val tmp = File(parent, "." + file.name + ".pc-" + System.nanoTime() + ".tmp")
         return try {
             tmp.writeText(content, Charsets.UTF_8)
-            if (file.exists() && !file.delete()) return false
+            // rename поверх существующего файла атомарен в POSIX: удалять оригинал заранее нельзя,
+            // иначе неудачная копия оставит пользователя без старого содержимого.
             if (!tmp.renameTo(file)) {
+                if (file.exists() && !file.delete()) return false
                 tmp.copyTo(file, overwrite = true)
                 tmp.delete()
             }

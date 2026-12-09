@@ -51,7 +51,7 @@ class AdbTool(
 
     override fun needsApproval(input: JsonObject): Boolean {
         val a = args(input)
-        if (listOf(";", "&", "|", ">", "<", "`", "$(").any { a.contains(it) }) return true
+        if (listOf(";", "&", "|", ">", "<", "`", "$(", "\n", "\r").any { a.contains(it) }) return true
         val t = a.split(Regex("\\s+")).filter { it.isNotEmpty() }
         val cmd = t.firstOrNull() ?: return true
         val safe = when (cmd) {

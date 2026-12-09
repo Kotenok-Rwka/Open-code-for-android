@@ -81,7 +81,15 @@ private const val RESUME_MAX_AGE_MS = 24 * 3_600_000L
 
 /** Хранит сессии в файлах: index.json (список) и <id>.json (содержимое). */
 class SessionStore(private val dir: File) {
-    private val mutex = Mutex()
+    companion object {
+        // У каждой вкладки свой SessionStore над ОДНИМ каталогом: блокировка должна быть общей,
+        // иначе два чата одновременно перезаписывают index.json и теряют сессии друг друга.
+        private val locks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+        private fun lockFor(dir: File): Mutex =
+            locks.computeIfAbsent(runCatching { dir.canonicalFile.path }.getOrElse { dir.absoluteFile.path }) { Mutex() }
+    }
+
+    private val mutex by lazy { lockFor(dir) }
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true

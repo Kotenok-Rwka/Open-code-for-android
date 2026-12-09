@@ -48,13 +48,22 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
     var tty by remember { mutableStateOf(false) }
     var danger by remember { mutableStateOf<String?>(null) }
     var cheat by remember { mutableStateOf(false) }
+    // -1 — «черновик», иначе индекс в истории команд для стрелок ↑/↓.
+    var histIdx by remember { mutableStateOf(-1) }
     val list = rememberLazyListState()
+    fun historyMove(delta: Int) {
+        val h = vm.termHistory
+        if (h.isEmpty()) return
+        histIdx = if (histIdx < 0) h.lastIndex else (histIdx + delta).coerceIn(0, h.lastIndex)
+        cmd = h[histIdx]
+    }
     // Автопрокрутка вниз, только если пользователь и так внизу. Раньше вызывался scrollToItem(lastIndex):
     // он ставит последнюю команду в самый верх экрана, поэтому длинный вывод (установка, apt)
     // открывался с первых строк, а при прокрутке история откидывалась в начало.
     var stick by remember { mutableStateOf(true) }
     val runCmd: (String) -> Unit = { c ->
         stick = true
+        histIdx = -1
         if (TermGuide.isDangerous(c)) danger = c else { vm.termRun(c, 600, tty); cmd = "" }
     }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -163,7 +172,11 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                     }
                     if (prompt == TermHints.Prompt.ENTER) Button(onClick = { vm.termSend(key) }) { Text("Enter") }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            }
+            // Панель управления видна всегда, в том числе когда команда завершилась и клавиатура открыта:
+            // раньше стрелки и Enter исчезали сразу после выхода из интерактивной программы.
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (vm.termBusy) {
                     val enter = if (tty) "\r" else "\n"
                     AssistChip(onClick = { vm.termSend(enter) }, label = { Text("Enter") })
                     AssistChip(onClick = { vm.termSend("\u001B[A") }, label = { Text("↑") })
@@ -174,12 +187,25 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                     AssistChip(onClick = { vm.termSend("\u0003") }, label = { Text("Ctrl+C") })
                     AssistChip(onClick = { vm.termSend("y$enter") }, label = { Text("y") })
                     AssistChip(onClick = { vm.termSend("n$enter") }, label = { Text("n") })
+                } else {
+                    // Свободный ввод: те же кнопки, но стрелки листают историю, Enter запускает команду.
+                    AssistChip(onClick = { if (cmd.isNotBlank()) runCmd(cmd) }, label = { Text("Enter") })
+                    AssistChip(onClick = { historyMove(-1) }, label = { Text("↑") })
+                    AssistChip(onClick = { historyMove(1) }, label = { Text("↓") })
+                    AssistChip(onClick = { cmd += " "; histIdx = -1 }, label = { Text("Пробел") })
+                    AssistChip(onClick = {
+                        val s = TermGuide.suggest(cmd, vm.termHistory.toList())
+                        if (s.isNotEmpty()) { cmd = s.first(); histIdx = -1 }
+                    }, label = { Text("Tab") })
+                    AssistChip(onClick = { cmd = ""; histIdx = -1 }, label = { Text("Esc") })
+                    AssistChip(onClick = { cmd = ""; histIdx = -1 }, label = { Text("Ctrl+C") })
                 }
-            } else if (!imeOpen) {
+            }
+            if (!vm.termBusy && !imeOpen) {
                 val recent = vm.termHistory.takeLast(6).reversed()
                 if (recent.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     androidx.compose.material3.FilterChip(selected = tty, onClick = { tty = !tty }, label = { Text("TTY") })
-                    recent.forEach { AssistChip(onClick = { cmd = it }, label = { Text(it.take(28)) }) }
+                    recent.forEach { AssistChip(onClick = { cmd = it; histIdx = -1 }, label = { Text(it.take(28)) }) }
                 } else Row {
                     androidx.compose.material3.FilterChip(selected = tty, onClick = { tty = !tty }, label = { Text("TTY (для интерактивных программ)") })
                 }
@@ -226,7 +252,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = cmd, onValueChange = { cmd = it }, modifier = Modifier.weight(1f),
+                    value = cmd, onValueChange = { cmd = it; histIdx = -1 }, modifier = Modifier.weight(1f),
                     placeholder = { Text(if (vm.termBusy) "ввод для программы" else "ls -la") }, singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace),
                 )
@@ -245,7 +271,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
             onDismissRequest = { danger = null },
             title = { Text("Опасная команда") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(TermGuide.dangerText()); Text(c, fontFamily = FontFamily.Monospace, fontSize = 12.sp) } },
-            confirmButton = { TextButton(onClick = { danger = null; vm.termRun(c, 600, tty); cmd = "" }) { Text("Запустить") } },
+            confirmButton = { TextButton(onClick = { danger = null; vm.termRun(c, 600, tty); cmd = ""; histIdx = -1 }) { Text("Запустить") } },
             dismissButton = { TextButton(onClick = { danger = null }) { Text("Отмена") } },
         )
     }

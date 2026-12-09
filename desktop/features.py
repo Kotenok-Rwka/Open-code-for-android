@@ -579,7 +579,8 @@ def sync_log_add(direction, what, detail=""):
 
 
 def sync_log_recent(n=50):
-    return list(reversed(SYNC_LOG[-max(1, min(int(n or 50), SYNC_LOG_MAX))]))
+    count = max(1, min(int(n or 50), SYNC_LOG_MAX))
+    return list(reversed(SYNC_LOG[-count:]))
 
 
 # ---------- 8. выбор проектов для синхронизации ----------
@@ -2875,6 +2876,16 @@ SKILL_LIB = [
      "body": "Рефакторь малыми шагами: сначала тест, потом перенос, потом проверка. Не меняй поведение.\n\ntest: git diff --stat"},
     {"name": "docs-updater", "title": "Обновлятор документации",
      "body": "Сверяй README с кодом: команды, примеры, имена файлов. Правь только то, что расходится.\n\ntest: grep -c README.md"},
+    {"name": "unity", "title": "Unity-игры",
+     "body": "Unity Editor не работает на телефоне: Android-версии нет, Linux-редактор только x86_64.\n"
+             "С телефона пиши проект файлами (Assets/Scripts/*.cs, ProjectSettings/ProjectVersion.txt) и собирай в облаке через GitHub Actions (game-ci/unity-builder).\n"
+             "Нужен секрет UNITY_LICENSE и включённые Actions. Цели: Android, StandaloneWindows64, StandaloneLinux64. Без лицензии сборка упадёт.\n"
+             "Для игры, собираемой прямо на телефоне, предлагай Godot или HTML5."},
+    {"name": "godot", "title": "Игры на Godot",
+     "body": "Godot открытый, есть экспериментальный Android-редактор, а Android SDK ставится на телефон.\n"
+             "Проект Godot 4: project.godot, scenes/*.tscn, scripts/*.gd. CharacterBody2D + move_and_slide(), Input.is_action_pressed(), сохранения в user://.\n"
+             "Для APK нужны export templates и путь к SDK; если экспорт не идёт, собирай через GitHub Actions (barichello/godot-ci).\n"
+             "Начинай с маленькой играбельной игры, потом уровни и сохранения."},
 ]
 
 
@@ -3716,7 +3727,8 @@ def long_file_check(project, max_lines=400, top=20):
         if not p.is_file() or ".git" in p.parts or any(x in _SKIP_DIRS for x in p.parts):
             continue
         try:
-            n = sum(1 for _ in p.open(encoding="utf-8", errors="replace"))
+            with p.open(encoding="utf-8", errors="replace") as fh:
+                n = sum(1 for _ in fh)
         except OSError:
             continue
         if n > max_lines:
@@ -4468,7 +4480,7 @@ def session_state_load(project):
 # ---------- 43/45/48/50/52. Качество ----------
 def prepush_gate(project):
     """Прегейт: тесты секретов и TODO перед пушем."""
-    sec = secret_scan(project) if "secret_scan" in globals() else {"findings": []}
+    sec = secret_scan_project(project)
     return {"secrets": sec, "todos": todo_scan(project)["total"],
             "pass": (not sec.get("findings")) and todo_scan(project)["total"] < 50}
 

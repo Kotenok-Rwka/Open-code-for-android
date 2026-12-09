@@ -336,6 +336,9 @@ class ChatController(
     val items = mutableStateListOf<UiItem>()
     var running by mutableStateOf(false)
         private set
+
+    /** «Только вывод»: весь интерфейс скрыт, видна лишь бегущая строка ответа агента. */
+    var focusMode by mutableStateOf(false)
     var approval by mutableStateOf<ApprovalRequest?>(null)
         private set
     var sessionList by mutableStateOf<List<SessionMeta>>(emptyList())
@@ -2541,42 +2544,48 @@ class ChatController(
         else runCatching { androidx.work.WorkManager.getInstance(app).cancelUniqueWork("pocketcode-sync") }
     }
 
-    private var syncSeq: Long get() = settingsStore.rawGet("syncSeq")?.toLongOrNull() ?: 0L
-        set(value) { settingsStore.rawPut("syncSeq", value.toString()) }
-
     /** Живое событие: сообщение/правка файла/статус. Debounce и сеть — в фоне, чат не блокируется. */
     fun syncEvent(kind: String, data: String) {
         val cfg = syncConfig
         if (!com.pocketcode.SyncEngine.shouldRunLive(cfg)) return
+        if (cfg.wifiOnly && !com.pocketcode.SyncEngine.isWifiConnected(app)) return
         scope.launch(Dispatchers.IO) {
-            val seq = syncSeq + 1
+            val seq = com.pocketcode.SyncEngine.nextSeq(settingsStore)
             val body = com.pocketcode.SyncEngine.eventPacket(seq, android.os.Build.MODEL, currentProject, kind, Secrets.mask(data))
             val r = com.pocketcode.SyncEngine.send(com.pocketcode.SyncEngine.endpoint(cfg), body, cfg.token, cfg.password)
             pcSyncStatus = if (r.isSuccess) "OK · seq $seq · ${System.currentTimeMillis()}" else "Ошибка: ${r.exceptionOrNull()?.message ?: "нет связи"}"
-            if (r.isSuccess) syncSeq = seq
         }
     }
 
+    /** Сообщения текущего чата для синхронизации: только роли user/assistant, секреты замаскированы. */
+    fun syncMessages(): kotlinx.serialization.json.JsonArray = kotlinx.serialization.json.JsonArray(items.toList().mapNotNull { item ->
+        val role: String; val text: String
+        when (item) {
+            is UiItem.User -> { role = "user"; text = item.text }
+            is UiItem.Assistant -> { role = "assistant"; text = item.text }
+            else -> return@mapNotNull null
+        }
+        kotlinx.serialization.json.buildJsonObject {
+            put("role", kotlinx.serialization.json.JsonPrimitive(role))
+            put("text", kotlinx.serialization.json.JsonPrimitive(Secrets.mask(text)))
+        }
+    })
+
+    /** Папка проекта по имени: тот же путь, что видит агент (общая папка или внешний проект). */
+    fun projectFolder(name: String): File = projectDir(name)
+
     fun pcSyncNow() {
         val cfg = syncConfig
+        if (cfg.wifiOnly && !com.pocketcode.SyncEngine.isWifiConnected(app)) {
+            pcSyncStatus = "Ожидание Wi-Fi"
+            return
+        }
         scope.launch(Dispatchers.IO) {
-            val seq = syncSeq + 1
-            val msgs = kotlinx.serialization.json.JsonArray(items.toList().mapNotNull { item ->
-                val role: String; val text: String
-                when (item) {
-                    is UiItem.User -> { role = "user"; text = item.text }
-                    is UiItem.Assistant -> { role = "assistant"; text = item.text }
-                    else -> return@mapNotNull null
-                }
-                kotlinx.serialization.json.buildJsonObject {
-                    put("role", kotlinx.serialization.json.JsonPrimitive(role))
-                    put("text", kotlinx.serialization.json.JsonPrimitive(Secrets.mask(text)))
-                }
-            })
+            val seq = com.pocketcode.SyncEngine.nextSeq(settingsStore)
+            val msgs = if (cfg.onlyFiles) kotlinx.serialization.json.JsonArray(emptyList()) else syncMessages()
             val body = com.pocketcode.SyncEngine.fullPacket(seq, android.os.Build.MODEL, currentProject, msgs, workspace.root, cfg.includeFiles && !cfg.onlyChats)
             val r = com.pocketcode.SyncEngine.send(com.pocketcode.SyncEngine.endpoint(cfg), body, cfg.token, cfg.password)
             pcSyncStatus = if (r.isSuccess) "Снимок отправлен · seq $seq" else "Ошибка: ${r.exceptionOrNull()?.message ?: "нет связи"}"
-            if (r.isSuccess) syncSeq = seq
         }
     }
 
@@ -3281,7 +3290,24 @@ class ChatController(
         }
     }
 
+    /** Пакет, принятый по P2P с другого телефона: короткая задача в текущий чат. */
+    fun acceptP2P(raw: String) {
+        val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        val text = obj["text"]?.jsonPrimitive?.content?.trim()?.take(4000)?.takeIf { it.isNotBlank() } ?: return
+        val device = obj["device"]?.jsonPrimitive?.content.orEmpty()
+        // onPacket приходит из сетевого потока: в UI и к агенту переходим только на главном.
+        scope.launch {
+            items += UiItem.Notice("Задача по P2P${if (device.isBlank()) "" else " от $device"}: ${text.take(200)}")
+            if (running) incomingText = text else send(text)
+        }
+    }
+
     fun importSync(uri: Uri) {
+        // Импорт дописывает элементы в ленту, по которой сейчас идёт агент: это ломает его состояние.
+        if (running) {
+            items += UiItem.Error("Импорт недоступен, пока агент работает: дождись окончания задачи или останови её.")
+            return
+        }
         scope.launch(Dispatchers.IO) {
             val raw = runCatching { app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
             if (raw == null) { withContext(Dispatchers.Main) { items += UiItem.Error("Не удалось прочитать файл синхронизации") }; return@launch }
@@ -4989,7 +5015,7 @@ class ChatController(
     }
 
     // ---------- синхронизация проектов и удалённое управление (через приватный репозиторий GitHub) ----------
-    private val syncMgr = SyncManager(app) { projectDir(it) }
+    private val syncMgr = SyncManager(File(app.filesDir, "sync/work")) { projectDir(it) }
     var syncRepo by mutableStateOf(settingsStore.rawGet("syncRepo").orEmpty())
         private set
     var syncProjects by mutableStateOf(settingsStore.rawGet("syncProjects")?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: emptySet<String>())
@@ -5047,7 +5073,7 @@ class ChatController(
         syncCheck = "Проверяю $base…"
         scope.launch(Dispatchers.IO) {
             val ok = runCatching {
-                okhttp3.OkHttpClient.Builder().connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                com.pocketcode.Net.client.newBuilder().connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
                     .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
                     .newCall(okhttp3.Request.Builder().url(base + "/api/sync/status")
                         .apply { if (token.isNotBlank()) header("X-PocketCode-Token", token) }
@@ -5088,13 +5114,13 @@ class ChatController(
     private suspend fun processRemote() {
         while (true) {
             if (running) return
-            val t = syncMgr.pending().firstOrNull() ?: return
+            // Захват под общим мьютексом: иначе две вкладки выполнят одну задачу дважды.
+            val t = syncMgr.claimNext(deviceName) ?: return
             if (!projectDir(t.project).isDirectory) {
                 syncMgr.writeState(RemoteState(t.id, "error", "На телефоне-исполнителе нет проекта «${t.project}».", deviceName))
                 runSync()
                 continue
             }
-            syncMgr.writeState(RemoteState(t.id, "running", "", deviceName))
             runSync()
             val answer = runCatching { runRemoteTask(t.project, t.prompt) }.getOrElse { "Ошибка: ${it.message}" }
             syncMgr.writeState(RemoteState(t.id, "done", Secrets.mask(answer.take(4000)), deviceName))
@@ -5815,7 +5841,7 @@ class ChatController(
         runCatching { com.pocketcode.QuickStatusWidget.refresh(app) }
         persist()
         startService()
-        Notifier.clearAlert(app)
+        Notifier.clearAlert(app, tabNo)
         val sentPrompt = ocCarry?.let { it + "\n---\n" + prompt }?.also { ocCarry = null } ?: prompt
         val q = "'" + sentPrompt.replace("'", "'\\''") + "'"
         val model = ocModel.trim().takeIf { it.isNotEmpty() }?.let { " -m '" + it.replace("'", "") + "'" } ?: ""
@@ -6279,6 +6305,9 @@ class ChatController(
         running = false
         // Остановлено пользователем: заготовленный ответ на карточку не отправляем задним числом.
         queuedAnswer = null
+        // Отмена завершает задачу: «принимать правки до конца задачи» и флаг сжатия больше не действуют.
+        editsAllowedThisRun = false
+        ocCompact = false
         offerPendingUpdate()
         streamingIndex = null
         approval?.result?.complete(false)
@@ -6506,7 +6535,7 @@ class ChatController(
                     return deferred.await()
                 } finally {
                     com.pocketcode.service.ApprovalOverlay.hide(app)
-                    Notifier.clearAlert(app)
+                    Notifier.clearAlert(app, tabNo)
                 }
             }
         }
@@ -6517,7 +6546,7 @@ class ChatController(
             return deferred.await()
         } finally {
             approval = null
-            Notifier.clearAlert(app)
+            Notifier.clearAlert(app, tabNo)
         }
     }
 
@@ -6543,13 +6572,11 @@ class ChatController(
         val roleId = if (planMode) s.planningProfileId else s.executionProfileId
         val roleProfile = roleId.takeIf { it.isNotBlank() }?.let { id -> profiles.firstOrNull { it.id == id } }
         var rs = if (roleProfile != null) s.copy(provider = roleProfile.provider, baseUrl = roleProfile.baseUrl, apiKey = roleProfile.apiKey) else s
-        // Аккаунт ChatGPT: обновляем просроченный токен перед созданием клиента.
-        if (rs.baseUrl.contains("api.openai.com") && com.pocketcode.accounts.AccountStore.token(app, com.pocketcode.accounts.AccountKind.CHATGPT) != null) {
-            runCatching {
-                kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                    com.pocketcode.accounts.ChatGptOAuth.refreshIfNeeded(app)
-                }
-            }.getOrNull()?.let { fresh -> rs = rs.copy(apiKey = fresh) }
+        // Аккаунт ChatGPT: подставляем сохранённый токен. refreshIfNeeded лишь читает хранилище,
+        // поэтому runBlocking на главном потоке здесь не нужен.
+        if (rs.baseUrl.contains("api.openai.com")) {
+            com.pocketcode.accounts.AccountStore.token(app, com.pocketcode.accounts.AccountKind.CHATGPT)
+                ?.let { fresh -> rs = rs.copy(apiKey = fresh) }
         }
         val llm: LlmClient = when (rs.provider) {
             Provider.ANTHROPIC -> AnthropicClient(

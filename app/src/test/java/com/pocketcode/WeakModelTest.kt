@@ -45,7 +45,8 @@ class WeakModelTest {
     fun jsonRepairFixesWeakModelArguments() {
         assertEquals("{\"path\":\"a.kt\"}", JsonRepair.sanitize("{\"path\":\"a.kt\",}"))
         assertEquals("{\"path\":\"a.kt\"}", JsonRepair.sanitize("Конечно! {\"path\":\"a.kt\"}"))
-        assertEquals("{\"path\":\"a.kt\"}", JsonRepair.sanitize("{\"path\":\"a.kt\""))
+        // Обрыв не достраиваем: иначе write_file запишет усечённое содержимое.
+        assertEquals("{\"path\":\"a.kt\"", JsonRepair.sanitize("{\"path\":\"a.kt\""))
         assertEquals("{\"a\":[1,2]}", JsonRepair.sanitize("{\"a\":[1,2]}"))
     }
 }

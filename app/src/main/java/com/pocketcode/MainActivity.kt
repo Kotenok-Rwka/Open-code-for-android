@@ -82,6 +82,15 @@ import com.pocketcode.ui.SettingsScreen
 
 private enum class Screen { CHAT, AUTOSYNC, TOOLS, APPEARANCE, HOWAI, LIVE, RUMBLE, STORAGE, USAGE, CONNECTIONS, LOCALMODELS, AGENTS, WIDGETS, MODELROLES, SETTINGS, SESSIONS, PROJECTS, FILES, DEVICES, PLUGINS, DIAG, COMPARE, CONTEXT, TERMINAL, GIT, OCSESSIONS, REMOTE, DIFF, SEARCH, HUB_PROJECT, HUB_AGENT, HUB_MORE, FIND, ROOT, PHONE, OCSETTINGS, MODELS, LINUX, UPDATE, BACKUP, VIDEO, LANGUAGE, SMART, LEARN, ASSISTANT, HOST, TOON, SUPPORT, REMINDERS, SECURITYCENTER, ACCOUNTS, FEATURES, PROJTOOLS }
 
+/**
+ * Задача из окна ассистента. Раньше она приходила exported-Intent'ом RUN_TASK, который
+ * мог отправить любой установленный апп, и агент исполнял чужой текст. Ассистент живёт
+ * в этом же процессе, поэтому передаём через память, без IPC.
+ */
+object AssistInbox {
+    @Volatile var task: String? = null
+}
+
 class MainActivity : ComponentActivity() {
     private val controller: ChatController
         get() = (application as PocketCodeApp).current
@@ -201,6 +210,11 @@ class MainActivity : ComponentActivity() {
                         Text("PocketCode заблокирован", style = MaterialTheme.typography.titleLarge)
                         androidx.compose.material3.Button(onClick = { askUnlock() }, modifier = Modifier.padding(top = 16.dp)) { Text("Разблокировать") }
                     }
+                    return@AppTheme
+                }
+                // «Только вывод»: убираем весь интерфейс, оставляя бегущую строку агента.
+                if (vm.focusMode) {
+                    com.pocketcode.ui.FocusOverlay(vm) { vm.focusMode = false }
                     return@AppTheme
                 }
                 val crashFile = remember { java.io.File(filesDir, "crashed.flag") }
@@ -821,12 +835,12 @@ class MainActivity : ComponentActivity() {
                 intent.getStringExtra(Intent.EXTRA_TEXT)?.let { controller.incomingText = it }
             }
             "com.pocketcode.OPEN_SCREEN" -> pendingScreen.value = intent.getStringExtra("screen")
-            // Команда из окна ассистента: выполняется в чате (с инструментами «Управления телефоном», если режим включён)
-            "com.pocketcode.RUN_TASK" -> intent.getStringExtra("text")?.takeIf { it.isNotBlank() }?.let { pendingTask.value = it }
             "com.pocketcode.NEW_TASK" -> if (!controller.running) {
                 controller.newChat()
             }
         }
+        // Команда из окна ассистента: выполняется в чате (с инструментами «Управления телефоном», если режим включён)
+        AssistInbox.task?.let { pendingTask.value = it; AssistInbox.task = null }
         intent.action = null
     }
 

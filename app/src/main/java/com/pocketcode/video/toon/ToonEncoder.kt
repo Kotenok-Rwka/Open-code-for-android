@@ -127,17 +127,24 @@ class ToonEncoder(
         val img = codec.getInputImage(idx)
         if (img != null) {
             val planes = img.planes
-            for (p in 0..2) {
-                val pl = planes[p]
-                val pw = if (p == 0) w else w / 2
-                val ph = if (p == 0) h else h / 2
-                val base = when (p) { 0 -> 0; 1 -> w * h; else -> w * h + (w / 2) * (h / 2) }
+            val ySize = w * h
+            val cSize = (w / 2) * (h / 2)
+            copyPlane(planes[0], i420, 0, w, h)
+            if (planes.size >= 3) {
+                copyPlane(planes[1], i420, ySize, w / 2, h / 2)
+                copyPlane(planes[2], i420, ySize + cSize, w / 2, h / 2)
+            } else if (planes.size == 2) {
+                // Полуплоскостной NV12 (частый случай на телефонах): U и V в одной плоскости вперемешку.
+                // Порядок U/V по Image API не определить; NV21 даст зеркальные цвета, но не упадёт.
+                val pl = planes[1]
                 val buf = pl.buffer
                 val rs = pl.rowStride
                 val ps = pl.pixelStride
-                for (r in 0 until ph) {
-                    for (cx in 0 until pw) {
-                        buf.put(r * rs + cx * ps, i420[base + r * pw + cx])
+                for (r in 0 until h / 2) {
+                    for (cx in 0 until w / 2) {
+                        val at = r * rs + cx * ps
+                        if (at < buf.limit()) buf.put(at, i420[ySize + r * (w / 2) + cx])
+                        if (ps >= 2 && at + 1 < buf.limit()) buf.put(at + 1, i420[ySize + cSize + r * (w / 2) + cx])
                     }
                 }
             }
@@ -148,6 +155,21 @@ class ToonEncoder(
         buf.clear()
         buf.put(i420)
         codec.queueInputBuffer(idx, 0, i420.size, pts, 0)
+    }
+
+    /** Копирует плоскость с учётом rowStride/pixelStride: буфер кодека обычно шире картинки. */
+    private fun copyPlane(pl: android.media.Image.Plane, src: ByteArray, srcOffset: Int, pw: Int, ph: Int) {
+        val buf = pl.buffer
+        val rs = pl.rowStride
+        val ps = pl.pixelStride
+        for (r in 0 until ph) {
+            val row = r * rs
+            val sRow = srcOffset + r * pw
+            for (cx in 0 until pw) {
+                val at = row + cx * ps
+                if (at < buf.limit()) buf.put(at, src[sRow + cx])
+            }
+        }
     }
 
     /** Кодирует звук (моно 16 бит) в AAC внутри m4a. */

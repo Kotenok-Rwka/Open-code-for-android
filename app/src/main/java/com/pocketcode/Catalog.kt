@@ -46,6 +46,18 @@ val SKILL_CATALOG = listOf(
             "4. Облачная сборка: добавь .github/workflows/android.yml (setup-java 17, `./gradlew assembleDebug`, загрузка APK как artifact и в GitHub Release), отправь инструментом github, дождись результата и дай пользователю ссылку на APK.\n" +
             "Сначала проверь, что в проекте есть gradlew и settings.gradle(.kts). Лимит памяти: нужно около 1,5 ГБ свободного места."),
 
+    skill("unity", "Unity-игры", "Применять при работе с Unity: проект, C#-скрипты, сборка APK и ПК через GitHub Actions",
+        "Unity Editor НЕ работает на телефоне: Android-версии нет, а Linux-редактор только x86_64. Не обещай запустить его здесь.\n" +
+            "С телефона делай так: пиши проект файлами (Assets/Scripts/*.cs, Assets/Scenes/Main.unity, ProjectSettings/ProjectVersion.txt, Packages/manifest.json), а собирай в облаке через GitHub Actions (game-ci). Пример .github/workflows/unity.yml:\n" +
+            "```yaml\nname: Unity build\non: [push, workflow_dispatch]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        target: [Android, StandaloneWindows64, StandaloneLinux64]\n    steps:\n      - uses: actions/checkout@v4\n        with: { lfs: true }\n      - uses: actions/cache@v4\n        with:\n          path: Library\n          key: Library-${'$'}{{ matrix.target }}\n      - uses: game-ci/unity-builder@v4\n        env:\n          UNITY_LICENSE: ${'$'}{{ secrets.UNITY_LICENSE }}\n        with:\n          targetPlatform: ${'$'}{{ matrix.target }}\n      - uses: actions/upload-artifact@v4\n        with:\n          name: build-${'$'}{{ matrix.target }}\n          path: build\n```\n" +
+            "Пользователь один раз добавляет секрет UNITY_LICENSE (активация Personal-лицензии) и включает Actions в репозитории: без лицензии сборка упадёт. Затем пуши проект инструментом github, дождись запуска и дай ссылку на artifact или Release.\n" +
+            "Код игры: Rigidbody и Collider для физики, Input.GetAxis или новый Input System, экранный джойстик для touch, ориентация в PlayerSettings. Если нужна игра, собранная ПРЯМО на телефоне, предложи Godot (навык godot) или HTML5."),
+    skill("godot", "Игры на Godot", "Применять при создании игр на Godot, в том числе со сборкой APK на телефоне",
+        "Godot открытый, и для него есть экспериментальный Android-редактор, поэтому игра может собираться на телефоне. Android SDK уже можно поставить из «Проект → Терминал» → «Установить Android SDK» (/opt/android-sdk).\n" +
+            "Проект Godot 4: project.godot, scenes/*.tscn, scripts/*.gd. Основы: CharacterBody2D + move_and_slide(), Input.is_action_pressed(), Area2D для столкновений, сохранения в user://. Для Android нужны export templates той же версии и настройка пути к SDK в Project → Export.\n" +
+            "Если экспорт на телефоне не идёт (нет шаблонов или падает), собери через GitHub Actions (barichello/godot-ci) сразу под Android, Linux и Windows и дай ссылки на артефакты.\n" +
+            "Начинай с минимальной играбельной игры: одна сцена, игрок, управление, враги и счёт. Потом добавляй уровни и сохранения."),
+
     // --- Современные сайты, интерфейсы и темы ---
     skill("frontend-design", "Дизайн интерфейсов", "Применять при создании или обновлении сайтов, дашбордов, приложений и компонентов, когда важны визуальный характер и качество интерфейса",
         "Не делай шаблонные интерфейсы с одинаковыми карточками и фиолетовыми градиентами. Сначала выбери направление: типографика (2–3 шрифта с контрастом), палитра (основной цвет + 1–2 акцента), сетка и ритм, характер (игравый/строгий/ретро/премиальный). " +

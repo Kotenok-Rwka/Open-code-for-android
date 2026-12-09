@@ -228,6 +228,7 @@ fun ChatScreen(
                             }
                             group("Чат")
                             DropdownMenuItem(text = { Text("Новая вкладка") }, onClick = { moreMenu = false; (ctx.applicationContext as com.pocketcode.PocketCodeApp).addTab() })
+                            DropdownMenuItem(text = { Text("Только вывод (фокус)") }, onClick = { moreMenu = false; vm.focusMode = true })
                             DropdownMenuItem(text = { Text("Сменить модель") }, onClick = { moreMenu = false; modelDraft = vm.settings.model; if (vm.openCodeMode) vm.loadOcModels(); dlg = "model" })
                             DropdownMenuItem(text = { Text("Поиск по чату") }, onClick = { moreMenu = false; searchQ = ""; dlg = "search" })
                             DropdownMenuItem(text = { Text("Мои шаблоны") }, onClick = { moreMenu = false; newTpl = ""; dlg = "tpl" })

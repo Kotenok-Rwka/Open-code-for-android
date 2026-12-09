@@ -2,8 +2,11 @@ package com.pocketcode
 
 /** Нормализация путей в диффах/логах: разобрать «a/… b/…» и «+++ ---». */
 object DiffPath {
-    fun strip(ref: String): String =
-        ref.removePrefix("a/").removePrefix("b/").removePrefix("\"").removeSuffix("\"")
+    fun strip(ref: String): String {
+        val q = ref.removePrefix("\"").removeSuffix("\"")
+        // Срезаем ровно один префикс: у «a/b/file» префикс «a/», а не «a/» и «b/» подряд.
+        return if (q.startsWith("a/") || q.startsWith("b/")) q.substring(2) else q
+    }
 
     fun fromHeader(line: String): String {
         val t = line.trim()

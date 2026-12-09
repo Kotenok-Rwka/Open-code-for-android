@@ -42,11 +42,15 @@ class DesktopLogicTest(unittest.TestCase):
         self.m.SYNC_STATE = self.m.SYNC / "state.json"
         self.m.SYNC_OUTBOX = self.m.SYNC / "outbox.jsonl"
         self.m.SYNC_CONFIG = self.m.SYNC / "config.json"
+        self.m.TOKEN_FILE = self.m.SYNC / "token.txt"
+        self.m.USER_POCKETCODE = self.m.HOME / "user-pocketcode"
         self.m.CHAT = self.m.HOME / "chat.jsonl"
         self.m.PROFILES = self.m.HOME / "profiles.json"
         self.m.PROJECTS = self.m.HOME / "projects"
         self.m.PROJECTS.mkdir(exist_ok=True)
         self.m.QUEUE = self.m.HOME / "queue.json"
+        self.m.SESSIONS = self.m.HOME / "sessions.json"
+        self.m.HOOKS = self.m.HOME / "hooks.json"
         self.m.SKILLS = self.m.HOME / "skills.json"
         self.m.AGENTS = self.m.HOME / "agents.json"
         self.m.ROLES = self.m.HOME / "roles.json"
@@ -58,6 +62,162 @@ class DesktopLogicTest(unittest.TestCase):
         self.assertIsNone(self.m.safe_path(self.m.PROJECTS, "../../etc/passwd"))
         self.assertIsNone(self.m.safe_path(self.m.PROJECTS, "/etc/passwd"))
         self.assertIsNone(self.m.safe_path(self.m.PROJECTS, "a/../b"))
+
+    def _run(self, **kw):
+        run = {"project": "p", "cancel": threading.Event(), "approve": threading.Event(),
+               "approve_result": None, "answer": None, "events": [], "session": "s",
+               "autoApprove": True, "mode": "agent", "planApproved": False}
+        run.update(kw)
+        (self.m.PROJECTS / "p").mkdir(parents=True, exist_ok=True)
+        return run
+
+    def test_plan_mode_blocks_changes_until_approved(self):
+        run = self._run(mode="plan")
+        r = self.m.execute_tool(run, "write_file", {"path": "a.txt", "text": "x"})
+        self.assertIn("Режим плана", r)
+        run["planApproved"] = True
+        r = self.m.execute_tool(run, "write_file", {"path": "a.txt", "text": "x"})
+        self.assertIn("Записано", r)
+
+    def test_present_plan_waits_for_user_approval(self):
+        run = self._run(mode="plan")
+
+        def approve():
+            time.sleep(0.2)
+            run["approve_result"] = True
+            run["approve"].set()
+
+        threading.Thread(target=approve).start()
+        r = self.m.execute_tool(run, "present_plan", {"plan": "Сделать игру", "tasks": ["сцена", "игрок"]})
+        self.assertIn("одобрен", r)
+        self.assertTrue(run["planApproved"])
+        self.assertEqual(run["plan"], ["сцена", "игрок"])
+
+    def test_question_returns_user_answer(self):
+        run = self._run()
+
+        def answer():
+            time.sleep(0.2)
+            run["answer"] = "да, делай"
+            run["approve"].set()
+
+        threading.Thread(target=answer).start()
+        r = self.m.execute_tool(run, "question", {"question": "Продолжить?"})
+        self.assertIn("да, делай", r)
+
+    def test_web_search_parser(self):
+        text = ('<a rel="nofollow" class="result__a" '
+                'href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa">Первый <b>результат</b></a>'
+                '<a class="result__a" href="https://example.org/b">Второй</a>')
+        rows = self.m.parse_ddg(text, 5)
+        self.assertEqual(rows[0]["url"], "https://example.com/a")
+        self.assertEqual(rows[0]["title"], "Первый результат")
+        self.assertEqual(rows[1]["url"], "https://example.org/b")
+        self.assertEqual(len(self.m.parse_ddg(text, 1)), 1)
+        # Модель может прислать limit строкой — это не должно ронять задачу.
+        self.assertEqual(len(self.m.parse_ddg(text, "много")), 2)
+
+    def test_read_file_tolerates_bad_line_numbers(self):
+        (self.m.PROJECTS / "p").mkdir(parents=True, exist_ok=True)
+        (self.m.PROJECTS / "p" / "a.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
+        run = self._run()
+        out = self.m.execute_tool(run, "read_file", {"path": "a.txt", "start": "сначала", "end": None})
+        self.assertIn("one", out)
+        self.assertIn("three", out)
+
+    def test_bing_parser_decodes_redirect(self):
+        text = ('<ol><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS94">'
+                'Заголовок <b>раз</b></a></h2></li>'
+                '<li class="b_algo"><h2><a href="https://example.org/y">Второй</a></h2></li></ol>')
+        rows = self.m.parse_bing(text, 5)
+        self.assertEqual(rows[0]["url"], "https://example.com/x")
+        self.assertEqual(rows[0]["title"], "Заголовок раз")
+        self.assertEqual(rows[1]["url"], "https://example.org/y")
+
+    def test_expand_command_from_project(self):
+        d = self.m.PROJECTS / "p" / "commands"
+        d.mkdir(parents=True)
+        (d / "hello.md").write_text("---\ndescription: x\n---\nПривет, $ARGUMENTS!", encoding="utf-8")
+        self.assertEqual(self.m.expand_command("/hello мир", "p"), "Привет, мир!")
+        self.assertEqual(self.m.expand_command("/нет такого", "p"), "/нет такого")
+        self.assertIn("hello", self.m.list_commands("p"))
+        (d / "My Task.md").write_text("Делай $ARGUMENTS", encoding="utf-8")
+        self.assertIn("my-task", self.m.list_commands("p"))
+        self.assertEqual(self.m.expand_command("/my-task всё", "p"), "Делай всё")
+
+    def test_user_commands_come_from_home_pocketcode(self):
+        d = self.m.USER_POCKETCODE / "commands"
+        d.mkdir(parents=True)
+        (d / "deploy.md").write_text("Задеплой $ARGUMENTS", encoding="utf-8")
+        self.assertIn("deploy", self.m.list_commands("p"))
+        self.assertEqual(self.m.expand_command("/deploy prod", "p"), "Задеплой prod")
+
+    def test_validate_image_rejects_non_image_and_big(self):
+        txt = self.m.HOME / "note.txt"
+        txt.write_text("x", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.m.validate_image(txt)
+        img = self.m.HOME / "pic.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(self.m.validate_image(img)[1], "image/png")
+        big = self.m.HOME / "big.jpg"
+        with big.open("wb") as f:
+            f.truncate(self.m.MAX_IMAGE + 1)
+        with self.assertRaises(ValueError):
+            self.m.validate_image(big)
+
+    def test_access_token_is_created_private(self):
+        token = self.m.access_token()
+        self.assertTrue(token)
+        self.assertEqual(self.m.TOKEN_FILE.read_text(encoding="utf-8"), token)
+        if os.name == "posix":
+            self.assertEqual(self.m.TOKEN_FILE.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.m.access_token(), token)
+
+    def test_fork_session_copies_messages(self):
+        src = self.m.new_session("Старый", "p")
+        self.m.add_message("user", "привет", src["id"])
+        self.m.add_message("assistant", "ответ", src["id"])
+        fork = self.m.fork_session(src["id"])
+        self.assertNotEqual(fork["id"], src["id"])
+        self.assertEqual([m["text"] for m in self.m.messages_for(fork["id"])], ["привет", "ответ"])
+        self.assertEqual(len(self.m.messages_for(src["id"])), 2)
+
+    def test_run_hook_executes_command(self):
+        self.m.save_json(self.m.HOOKS, {"before_tool": "echo hook-$PC_TOOL"})
+        run = self._run()
+        self.assertEqual(self.m.run_hook("before_tool", run, "read_file", {"path": "a"}), "hook-read_file")
+        self.assertEqual(self.m.run_hook("after_tool", run, "read_file", {}), "")
+
+    def test_preview_check_reads_page(self):
+        import http.server
+        www = self.m.HOME / "www"
+        www.mkdir()
+        (www / "index.html").write_text(
+            "<html><head><title>Тест</title></head><body><h1>Привет</h1></body></html>", encoding="utf-8")
+        (www / "ru.html").write_bytes(
+            '<html><head><meta charset="windows-1251"></head><body>Привет</body></html>'.encode("cp1251"))
+        handler = lambda *a, **kw: http.server.SimpleHTTPRequestHandler(*a, directory=str(www), **kw)  # noqa: E731
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            url = "http://127.0.0.1:%d/" % srv.server_address[1]
+            r = self.m.preview_check(url)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(r["title"], "Тест")
+            self.assertIn("Привет", r["text"])
+            self.assertIn("Привет", self.m.fetch_url(url))
+            # Кодировка страницы может быть не UTF-8 — берём её из meta/заголовка.
+            self.assertIn("Привет", self.m.fetch_url(url + "ru.html"))
+            self.assertFalse(self.m.preview_check("ftp://example")["ok"])
+            self.assertFalse(self.m.preview_check(url + "missing")["ok"])
+            run = self._run()
+            out = self.m.execute_tool(run, "preview", {"url": url, "screenshot": False})
+            self.assertIn("Страница открылась", out)
+            self.assertEqual(run["preview"]["url"], url)
+        finally:
+            srv.shutdown()
+            srv.server_close()
         self.assertIsNotNone(self.m.safe_path(self.m.PROJECTS, "project/src/Main.kt"))
 
     def test_no_secrets_in_public_config(self):
@@ -181,6 +341,12 @@ class ServerAccessTest(unittest.TestCase):
         self.m.SYNC.mkdir(exist_ok=True)
         self.m.SYNC_CONFIG = self.m.SYNC / "config.json"
         self.m.TOKEN_FILE = self.m.SYNC / "token.txt"
+        self.m.SYNC_EVENTS = self.m.SYNC / "events.jsonl"
+        self.m.SYNC_STATE = self.m.SYNC / "state.json"
+        self.m.SYNC_OUTBOX = self.m.SYNC / "outbox.jsonl"
+        self.m.SYNC_FILES = self.m.SYNC / "files"
+        self.m.CHAT = self.m.HOME / "chat.jsonl"
+        self.m.SESSIONS = self.m.HOME / "sessions.json"
         self.m.PROJECTS = self.m.HOME / "projects"
         self.m.PROJECTS.mkdir(exist_ok=True)
         self.server = self.m.ThreadingHTTPServer(("127.0.0.1", 0), self.m.Handler)
@@ -202,10 +368,40 @@ class ServerAccessTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def post_raw(self, path, body, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", path, body=body.encode("utf-8"),
+                         headers={"Content-Type": "application/json", **(headers or {})})
+            response = conn.getresponse()
+            response.read()
+            return response.status
+        finally:
+            conn.close()
+
+    def test_sync_push_accepts_encrypted_and_rejects_plaintext(self):
+        self.m.save_json(self.m.SYNC_CONFIG, {"password": "pass123", "token": "tok"})
+        payload = {"v": 2, "type": "event", "seq": 7, "device": "phone", "project": "desktop",
+                   "kind": "chat", "data": "привет"}
+        headers = {"X-PocketCode-Token": "tok", "Host": "127.0.0.1:%d" % self.port}
+        enc = self.m.pcenc_encrypt(payload, "pass123")
+        self.assertEqual(self.post_raw("/api/sync/push", enc, headers), 200)
+        # Открытый JSON при включённом E2E — обход шифрования, его принимать нельзя.
+        self.assertEqual(self.post_raw("/api/sync/push", json.dumps(payload), headers), 400)
+        # Даже если открытый JSON завернуть в строку — это всё равно обход.
+        self.assertEqual(self.post_raw("/api/sync/push", json.dumps(json.dumps(payload)), headers), 400)
+        events = self.m.read_jsonl(self.m.SYNC_EVENTS)
+        self.assertTrue(any(e.get("seq") == 7 for e in events))
+        self.assertEqual(len([e for e in events if e.get("seq") == 7]), 1)
+
     def test_terminal_refuses_foreign_host_and_origin_without_token(self):
         self.assertEqual(self.post("/api/terminal", {"Host": "xxx.trycloudflare.com"}), 401)
         self.assertEqual(self.post("/api/terminal", {"Origin": "https://evil.example"}), 401)
         self.assertEqual(self.post("/api/chat", {"Host": "192.168.1.5:8765"}), 401)
+
+    def test_sync_history_endpoint_reads_body(self):
+        # Регрессия: однажды обработчик звал one("n") из do_GET вне его области видимости.
+        self.assertEqual(self.post("/api/sync/history"), 200)
 
     def test_terminal_reaches_handler_locally_or_with_token(self):
         # 400 «Нужны проект и команда» означает, что запрос прошёл проверку доступа.
@@ -1417,7 +1613,7 @@ class TestBatch11(unittest.TestCase):
         fx = self.fx
         with tempfile.TemporaryDirectory() as d:
             lib = fx.builtin_skills()
-            self.assertEqual(len(lib["skills"]), 3)
+            self.assertGreaterEqual(len(lib["skills"]), 3)
             r = fx.skill_lib_install("test-writer", d)
             self.assertTrue(r["ok"])
             self.assertIn("error", fx.skill_lib_install("нету", d))

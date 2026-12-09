@@ -33,6 +33,15 @@ sealed class Block {
     @Serializable
     @SerialName("image")
     data class Image(val mediaType: String, val data: String) : Block()
+
+    /**
+     * Блок размышления Anthropic (extended thinking). Провайдер требует вернуть его в историю
+     * вместе с tool_use, иначе следующий запрос с результатом инструмента отклоняется.
+     * redacted != null — это redacted_thinking: вместо текста провайдер дал зашифрованные данные.
+     */
+    @Serializable
+    @SerialName("thinking")
+    data class Thinking(val thinking: String = "", val signature: String = "", val redacted: String? = null) : Block()
 }
 
 /** role: "user" или "assistant" */

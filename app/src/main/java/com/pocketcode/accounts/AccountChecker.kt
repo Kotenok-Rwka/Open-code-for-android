@@ -1,8 +1,8 @@
 package com.pocketcode.accounts
 
+import com.pocketcode.Net
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -14,7 +14,7 @@ object AccountChecker {
     suspend fun check(baseUrl: String, token: String, model: String): AccountCheckResult = withContext(Dispatchers.IO) {
         runCatching {
             val base = baseUrl.trim().trimEnd('/')
-            val client = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()
+            val client = Net.client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
             val req = Request.Builder().url("$base/models").header("Authorization", "Bearer $token").build()
             client.newCall(req).execute().use { resp ->
                 when {

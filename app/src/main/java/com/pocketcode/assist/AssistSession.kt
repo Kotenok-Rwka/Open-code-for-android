@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
 import android.view.View
 import androidx.compose.ui.graphics.toArgb
+import com.pocketcode.AssistInbox
 import com.pocketcode.MainActivity
 import com.pocketcode.SettingsStore
 import com.pocketcode.phone.AppInfo
@@ -237,8 +238,10 @@ class AssistSession(private val svc: Context) : VoiceInteractionSession(svc) {
                 ui?.flash(I18n.t("Режим «Управление телефоном» выключен: включи его в приложении"))
                 return
             }
-            val i = Intent(app(), MainActivity::class.java).setAction("com.pocketcode.RUN_TASK").putExtra("text", text)
-            if (startOutside(i)) hide()
+            // Не exported-Intent: задача передаётся через общий процесс (см. AssistInbox).
+            AssistInbox.task = text
+            val i = Intent(app(), MainActivity::class.java)
+            if (startOutside(i)) hide() else AssistInbox.task = null
         }
 
         override fun copy(text: String) {

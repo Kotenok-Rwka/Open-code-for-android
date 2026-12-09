@@ -24,12 +24,13 @@ object SshProfiles {
     }
 
     /** Аргументы для ssh/scp. Никаких оболочек: пользовательские строки не попадают в shell. */
-    fun sshArgs(p: SshProfile, command: String, identity: File?): List<String> = buildList {
+    fun sshArgs(p: SshProfile, command: String, identity: File?, password: Boolean = false): List<String> = buildList {
         add("ssh")
         if (!p.strictHostKey) { add("-o"); add("StrictHostKeyChecking=no"); add("-o"); add("UserKnownHostsFile=/dev/null") }
         if (identity != null) { add("-i"); add(identity.absolutePath) }
         add("-p"); add(p.port.toString())
-        add("-o"); add("BatchMode=yes")
+        // BatchMode запрещает запрос пароля, а sshpass работает именно через него.
+        if (!password) { add("-o"); add("BatchMode=yes") }
         add("-o"); add("ConnectTimeout=15")
         add("${p.user}@${p.host}")
         add(command)

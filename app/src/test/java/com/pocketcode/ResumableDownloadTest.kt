@@ -52,6 +52,14 @@ class ResumableDownloadTest {
     }
 
     @Test
+    fun startFromContentRange() {
+        assertEquals(1000L, ResumableDownload.startFromContentRange("bytes 1000-83177788/83177789"))
+        assertEquals(0L, ResumableDownload.startFromContentRange("bytes 0-99/100"))
+        assertEquals(-1L, ResumableDownload.startFromContentRange("garbage"))
+        assertEquals(-1L, ResumableDownload.startFromContentRange(null))
+    }
+
+    @Test
     fun prepareDirKeepsPartialFileOnly() {
         val dir = Files.createTempDirectory("dl").toFile()
         val keep = File(dir, "a.apk").apply { writeText("part") }

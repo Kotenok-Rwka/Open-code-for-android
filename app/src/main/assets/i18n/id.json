@@ -3877,5 +3877,18 @@
   "рецепт ": "resep",
   "утро": "pagi",
   "(\\\\d+([.,]\\\\d+)?)\\\\s*%\\\\s*от\\\\s*(\\\\d+([.,]\\\\d+)?)": "(\\\\d+([.,]\\\\d+)?)\\\\s*%\\\\s*от\\\\s*(\\\\d+([.,]\\\\d+)?)",
-  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)"
+  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)",
+  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар\\\\w*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл\\\\w*|rub|р)": "(\\d+([.,]\\d+)?)\\s*(доллар\\w*|usd|\\$)\\s*(в|to)\\s*(рубл\\w*|rub|р)",
+  "Связь оборвалась ({0}), докачиваю: попытка {0} из {0}…": "Koneksi terputus ({0}), melanjutkan unduhan: percobaan {0} dari {0}…",
+  "Файл скачался не полностью, нажми ещё раз": "File tidak terunduh sepenuhnya, ketuk lagi",
+  "OpenCode 2 (основная версия)": "OpenCode 2 (versi utama)",
+  "Если ещё не установлен, нажми «Установить OpenCode 2», ход виден в Терминале. Выключи переключатель, чтобы вернуться на старую версию 1.x: беседы у версий свои.": "Jika belum terpasang, ketuk «Pasang OpenCode 2»; prosesnya terlihat di Terminal. Matikan sakelar untuk kembali ke versi lama 1.x: tiap versi punya percakapannya sendiri.",
+  "Установить OpenCode 2": "Pasang OpenCode 2",
+  "Go (подписка)": "Go (langganan)",
+  "Другие проекты автора выходят в его канале в Telegram. Подписывайся, если интересно.": "Proyek lain penulis terbit di kanal Telegram-nya. Berlangganan kalau tertarik.",
+  "Канал автора": "Kanal penulis",
+  "Forma (3D-модели)": "Forma (model 3D)",
+  "Делает 3D-модели и чертежи по короткому скрипту. Агент пишет описание, Forma собирает модель и сохраняет в glb, step, stl и другие форматы. Нужна только для 3D-задач.": "Membuat model 3D dan gambar teknik dari skrip singkat. Agen menulis deskripsi, Forma merakit model dan menyimpannya dalam glb, step, stl dan format lain. Hanya perlu untuk tugas 3D.",
+  "Необязательно. Ставится в Linux приложения через npm (пара мегабайт), нужен Node 18 или новее: встроенного хватает. Если не запустилась, нажми «Проверить» и пришли ответ в группу.": "Opsional. Dipasang di Linux aplikasi lewat npm (beberapa megabita), butuh Node 18 atau lebih baru: yang bawaan cukup. Kalau tidak jalan, ketuk «Periksa» dan kirim hasilnya ke grup.",
+  "Здесь же лежат необязательные программы для особых задач, например Forma для 3D-моделей.": "Di sini juga ada program opsional untuk tugas khusus, misalnya Forma untuk model 3D."
 }

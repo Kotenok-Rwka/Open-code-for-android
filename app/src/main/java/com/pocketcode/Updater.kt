@@ -85,7 +85,7 @@ class Updater(private val context: Context) {
     }
 
     suspend fun download(info: UpdateInfo, token: String, onProgress: (String) -> Unit): File = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "updates")
+        val dir = File(context.cacheDir, "updates/apk")
         val target = File(dir, "PocketCode-${info.build}.apk")
         // недокачанный в прошлый раз файл этой же версии не стираем — загрузка продолжится с места обрыва
         ResumableDownload.prepareDir(dir, target)

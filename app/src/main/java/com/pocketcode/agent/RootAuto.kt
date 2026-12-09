@@ -105,8 +105,9 @@ Reply with ONLY one JSON object and nothing else: {"safe": true or false, "reaso
                 val cmd = description.trim().removePrefix("ROOT").trim().removePrefix("$").trim()
                 val readOnly = (tool == "bash" || tool == "root") && ApprovalRules.isSafeBash(cmd, emptyList(), true, null)
                 when {
-                    readOnly -> ActionKind.OTHER
+                    // Опасное проверяем первым: BLOCK значит «всегда спрашиваем человека», даже если команда выглядит читающей.
                     blocked -> ActionKind.ALWAYS_USER
+                    readOnly -> ActionKind.OTHER
                     else -> ActionKind.FILE_CHANGE
                 }
             }

@@ -10,6 +10,7 @@ data class ReasoningSpec(
     /** Поля для тела запроса OpenAI-совместимого endpoint. */
     fun fields(model: String, baseUrl: String): Map<String, Any> {
         if (vendor == "anthropic") return emptyMap() // задаётся отдельно в AnthropicClient
+        if (vendor == "off") return emptyMap() // «Выкл»: никакого нативного параметра, только инструкция в промпте
         if (!enabled) {
             return when {
                 vendor == "gemini" || baseUrl.contains("generativelanguage", true) -> mapOf("thinkingConfig" to mapOf("thinkingBudget" to 0))

@@ -7,7 +7,6 @@
 
 import json
 import os
-import sys
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path

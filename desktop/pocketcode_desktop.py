@@ -17,8 +17,10 @@ import base64
 import difflib
 import features as fx
 import hashlib
+import html
 import io
 import json
+import mimetypes
 import os
 import platform
 import re
@@ -37,12 +39,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 HOME = Path(os.environ.get("POCKETCODE_HOME") or (Path.home() / ".pocketcode-desktop"))
+USER_POCKETCODE = Path(os.environ.get("POCKETCODE_USER_DIR") or (Path.home() / ".pocketcode"))
 HOME.mkdir(parents=True, exist_ok=True)
 PROFILES = HOME / "profiles.json"
 TASKS = HOME / "tasks.json"
 CHAT = HOME / "chat.jsonl"
 SESSIONS = HOME / "sessions.json"
 QUEUE = HOME / "queue.json"
+HOOKS = HOME / "hooks.json"
 SKILLS = HOME / "skills.json"
 SKILLS_DIR = HOME / "skills-md"
 ONBOARD = HOME / "onboarding.json"
@@ -85,6 +89,7 @@ LOCK = threading.RLock()
 SKIP_DIRS = {".git", ".gradle", "build", "__pycache__", "node_modules", "dist", ".venv", "venv", ".idea", ".next", "target", ".pytest_cache", "snapshots"}
 SKIP_FILE = re.compile(r"(^\.env.*|.*\.(pem|key|keystore|jks|p12|pyc|class|apk|aab|zip|so|gguf)$|^id_(rsa|ed25519).*)", re.I)
 MAX_FILE = 2_000_000
+MAX_IMAGE = 8_000_000
 MAX_FILES = 400
 MAX_EVENTS = 2000
 
@@ -395,6 +400,97 @@ def session_project(sid):
     return "desktop"
 
 
+def fork_session(sid, title=None):
+    """Копия чата в новую сессию: продолжаем с ветки, не трогая оригинал."""
+    src = next((s for s in load_sessions()["items"] if s.get("id") == sid), None)
+    if src is None:
+        raise ValueError("Чат не найден")
+    item = new_session(title or (str(src.get("title") or "Чат") + " (ветка)"), src.get("project") or "desktop")
+    msgs = [m for m in read_jsonl(CHAT) if str(m.get("session")) == str(sid)]
+    with LOCK:
+        for m in msgs:
+            copy = dict(m)
+            copy["session"] = item["id"]
+            append_jsonl(CHAT, copy)
+    return item
+
+
+# ---------- свои слэш-команды ----------
+
+COMMAND_RE = re.compile(r"^/([A-Za-z0-9_-]+)(?:\s+(.*))?$", re.S)
+
+
+def command_dirs(project):
+    dirs = []
+    root = project_root(project)
+    if root is not None:
+        dirs += [root / "commands", root / ".claude" / "commands"]
+    dirs += [HOME / "commands", USER_POCKETCODE / "commands"]
+    return [d for d in dirs if d.is_dir()]
+
+
+def command_name(stem):
+    """Имя слэш-команды как на Android: нижний регистр, пробелы → дефис."""
+    return re.sub(r"\s+", "-", str(stem or "").strip().lower())
+
+
+def list_commands(project):
+    names = set()
+    for d in command_dirs(project):
+        for f in d.glob("*.md"):
+            names.add(command_name(f.stem))
+    return sorted(names)
+
+
+# ---------- хуки пользователя ----------
+
+def hooks_config():
+    data = load_json(HOOKS, {})
+    return data if isinstance(data, dict) else {}
+
+
+def run_hook(kind, run, tool, args, result=""):
+    """Выполнить пользовательский хук до/после инструмента. Возвращает его вывод или ''."""
+    cmd = str(hooks_config().get(kind) or "").strip()
+    if not cmd:
+        return ""
+    root = project_root(run.get("project"))
+    env = dict(os.environ)
+    env.update({
+        "PC_TOOL": str(tool),
+        "PC_ARGS": json.dumps(args, ensure_ascii=False)[:4000],
+        "PC_PROJECT": str(run.get("project") or ""),
+        "PC_RESULT": str(result)[:4000],
+        "PC_SESSION": str(run.get("session") or ""),
+    })
+    try:
+        p = subprocess.run(cmd, shell=True, cwd=str(root or "."), capture_output=True, text=True,
+                           timeout=30, env=env, encoding="utf-8", errors="replace")
+    except Exception as e:  # noqa: BLE001
+        return "хук не выполнился: " + mask(e)
+    out = ((p.stdout or "") + (p.stderr or "")).strip()
+    return out[:2000]
+
+
+def expand_command(text, project):
+    """«/имя аргументы» → текст команды из commands/*.md (те же папки, что на Android)."""
+    m = COMMAND_RE.match(str(text or "").strip())
+    if not m:
+        return text
+    name, rest = m.group(1), (m.group(2) or "")
+    wanted = command_name(name)
+    for d in command_dirs(project):
+        for f in sorted(d.glob("*.md")):
+            if command_name(f.stem) != wanted:
+                continue
+            body = f.read_text(encoding="utf-8", errors="replace").strip()
+            body = re.sub(r"^---\s*\n.*?\n---\s*\n", "", body, count=1, flags=re.S)
+            if "$ARGUMENTS" in body:
+                return body.replace("$ARGUMENTS", rest).strip()
+            return (body + ("\n\n" + rest if rest else "")).strip()
+    return text
+
+
 # ---------- токены и экономия ----------
 
 def estimate_tokens(text):
@@ -638,6 +734,9 @@ def list_snapshots(project):
 
 
 def snapshot_changes(project, stamp):
+    stamp = safe_name(stamp) if str(stamp or "").strip() else ""
+    if not stamp:
+        return []
     base = SNAPSHOTS / safe_name(project) / stamp
     root = project_root(project)
     if not base.is_dir() or root is None or not root.is_dir():
@@ -664,6 +763,9 @@ def snapshot_changes(project, stamp):
 
 
 def restore_snapshot(project, stamp):
+    stamp = safe_name(stamp) if str(stamp or "").strip() else ""
+    if not stamp:
+        return 0
     base = SNAPSHOTS / safe_name(project) / stamp
     root = project_root(project)
     if not base.is_dir() or root is None:
@@ -822,13 +924,18 @@ def build_system_prompt(project):
     agent_text = ""
     if agents:
         agent_text = "\nАгенты проекта: " + "; ".join("%s — %s" % (a.get("name"), a.get("goal", "")) for a in agents[:8])
+    cmds = list_commands(project)[:40]
+    cmd_text = ("\nКоманды пользователя: " + ", ".join("/" + c for c in cmds) +
+                ". Пользователь вводит их сам; можешь предложить подходящую.") if cmds else ""
     return (
         "Ты PocketCode Desktop — coding-агент на компьютере. Работаешь в проекте «%s» (текущая папка проекта).\n"
         "Правила: сначала посмотри файлы, потом правь точечно; не выдумывай содержимое файлов. "
         "Для действий используй инструменты, а не рассказ о них. Опасные команды требуют подтверждения. "
+        "Для свежей информации или неизвестных фактов используй web_search, затем fetch_url, чтобы прочитать нужную страницу. "
+        "Для веб-приложений: запусти сервер через bash, открой страницу инструментом preview и проверь, что она отвечает; при ошибке читай вывод. "
         "В конце ответа коротко перечисли изменённые файлы и что проверено. "
-        "Отвечай на языке пользователя, кратко и по делу.%s%s%s"
-    ) % (project or "desktop", skill_text, agent_text,
+        "Отвечай на языке пользователя, кратко и по делу.%s%s%s%s"
+    ) % (project or "desktop", skill_text, agent_text, cmd_text,
          "" if lean else "\nОкружение: %s, Python %s." % (platform.system(), platform.python_version())) + (
         fx.memory_and_rules_block(project, s.get("featMemory", True), s.get("featRules", True))
         if (s.get("featMemory", True) or s.get("featRules", True)) else "")
@@ -854,6 +961,23 @@ def tool_schema():
         fn("bash", "Выполнить команду в папке проекта", {"command": {"type": "string"}}, ["command"]),
         fn("use_skill", "Прочитать полную инструкцию навыка по имени", {"name": {"type": "string"}}, ["name"]),
         fn("update_plan", "Обновить список задач", {"tasks": {"type": "array", "items": {"type": "string"}}}, ["tasks"]),
+        fn("question", "Задать пользователю вопрос и дождаться ответа", {
+            "question": {"type": "string"},
+            "options": {"type": "array", "items": {"type": "string"}, "description": "Необязательные варианты ответа"}},
+            ["question"]),
+        fn("present_plan", "Показать план на одобрение (режим плана)", {
+            "plan": {"type": "string"},
+            "tasks": {"type": "array", "items": {"type": "string"}}}, ["plan"]),
+        fn("subagent", "Выполнить часть работы отдельным агентом со свежим контекстом", {
+            "description": {"type": "string", "description": "Короткое название подзадачи"},
+            "prompt": {"type": "string", "description": "Полное задание подагенту"}}, ["prompt"]),
+        fn("web_search", "Найти информацию в интернете", {
+            "query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"]),
+        fn("fetch_url", "Прочитать текст веб-страницы по адресу", {
+            "url": {"type": "string"}, "max_chars": {"type": "integer"}}, ["url"]),
+        fn("preview", "Открыть веб-страницу проекта в браузере и проверить, что она работает", {
+            "url": {"type": "string", "description": "Адрес, например http://127.0.0.1:8000/"},
+            "screenshot": {"type": "boolean", "description": "Снять скриншот, если есть headless-браузер"}}, ["url"]),
     ]
 
 
@@ -863,13 +987,177 @@ MAX_TOOL_OUTPUT = 8000
 
 def _truncate(text, limit=None):
     text = str(text or "")
-    limit = int(limit or settings().get("maxToolChars", 6000) or 6000)
+    try:
+        limit = int(limit or settings().get("maxToolChars", 6000) or 6000)
+    except (TypeError, ValueError):
+        limit = 6000
     if len(text) <= limit:
         return text
     return text[:limit] + "\n…(обрезано, всего %d символов)" % len(text)
 
 
-def execute_tool(run, name, args):
+def _as_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+PLAN_BLOCK = ("Режим плана: менять файлы и запускать команды нельзя. Исследуй код "
+              "(list_files, read_file, grep) и вызови present_plan.")
+
+
+def preview_check(url, timeout=15):
+    """Открыть страницу по HTTP и вернуть краткое описание: статус, заголовок, текст."""
+    url = str(url or "").strip()
+    if not re.match(r"^https?://", url, re.I):
+        return {"ok": False, "url": url, "error": "Нужен адрес вида http://127.0.0.1:8000/"}
+    req = urllib.request.Request(url, headers={"User-Agent": "PocketCode-preview/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read(300_000)
+            status = getattr(r, "status", 200)
+            ctype = r.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "url": url, "status": e.code, "error": "HTTP %d: %s" % (e.code, e.reason)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "url": url, "error": "Не открылось: " + mask(e)}
+    text = raw.decode("utf-8", "replace")
+    m = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+    title = re.sub(r"\s+", " ", m.group(1)).strip()[:200] if m else ""
+    plain = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text)
+    plain = re.sub(r"<[^>]+>", " ", plain)
+    plain = re.sub(r"\s+", " ", html.unescape(plain)).strip()
+    return {"ok": True, "url": url, "status": status, "type": ctype.split(";")[0].strip(),
+            "title": title, "bytes": len(raw), "text": plain[:1200]}
+
+
+def _result_limit(limit, default=5):
+    try:
+        return max(1, min(int(limit or default), 10))
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_ddg(text, limit=5):
+    """Результаты из HTML-выдачи DuckDuckGo (без ключа, как в Android-версии)."""
+    out = []
+    cap = _result_limit(limit)
+    for m in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', str(text or ""), re.S):
+        href = html.unescape(m.group(1))
+        if "uddg=" in href:
+            qs = parse_qs(urlparse(href if href.startswith("http") else "https:" + href).query)
+            href = (qs.get("uddg") or [href])[0]
+        title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m.group(2)))).strip()
+        out.append({"title": title or href, "url": href})
+        if len(out) >= cap:
+            break
+    return out
+
+
+def parse_bing(text, limit=5):
+    """Результаты из HTML-выдачи Bing (запасной движок, если DuckDuckGo закрыт)."""
+    out = []
+    cap = _result_limit(limit)
+    for block in re.split(r'<li class="b_algo"', str(text or ""))[1:]:
+        m = re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.S)
+        if not m:
+            continue
+        url = html.unescape(m.group(1))
+        if "bing.com/ck/a" in url:
+            u = (parse_qs(urlparse(url).query).get("u") or [""])[0]
+            if u.startswith("a1"):
+                try:
+                    url = base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode("utf-8", "replace")
+                except Exception:  # noqa: BLE001
+                    pass
+        if not url.startswith("http"):
+            continue
+        title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m.group(2)))).strip()
+        out.append({"title": title or url, "url": url})
+        if len(out) >= cap:
+            break
+    return out
+
+
+def web_search(query, limit=5):
+    """Поиск в интернете без API-ключа: DuckDuckGo, при блокировке — Bing."""
+    q = str(query or "").strip()
+    if not q:
+        return {"error": "Пустой запрос"}
+    errors = []
+    engines = (
+        ("DuckDuckGo", "https://html.duckduckgo.com/html/?q=" + quote(q), parse_ddg),
+        ("Bing", "https://www.bing.com/search?q=" + quote(q), parse_bing),
+    )
+    for name, url, parser in engines:
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                text = r.read(600_000).decode("utf-8", "replace")
+        except Exception as e:  # noqa: BLE001
+            errors.append("%s: %s" % (name, mask(e)))
+            continue
+        rows = parser(text, limit)
+        if rows:
+            return {"query": q, "engine": name, "results": rows}
+        errors.append(name + ": пусто")
+    return {"error": "Поиск не дал результатов (" + "; ".join(errors) + ")"}
+
+
+def fetch_url(url, max_chars=8000):
+    """Скачать страницу и вернуть её текст без HTML-разметки."""
+    url = str(url or "").strip()
+    if not re.match(r"^https?://", url, re.I):
+        return "Нужен адрес вида https://example.com/"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 PocketCode/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read(1_000_000)
+            ctype = r.headers.get("Content-Type", "")
+            charset = r.headers.get_content_charset()
+    except Exception as e:  # noqa: BLE001
+        return "Не открылось: " + mask(e)
+    if not charset:
+        m = re.search(rb'charset\s*=\s*["\']?([A-Za-z0-9_-]+)', raw[:4096], re.I)
+        charset = m.group(1).decode("ascii", "ignore") if m else "utf-8"
+    try:
+        text = raw.decode(charset, "replace")
+    except LookupError:
+        text = raw.decode("utf-8", "replace")
+    if "html" in ctype.lower() or "<html" in text[:500].lower():
+        text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text)
+        text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    text = re.sub(r"\s+", " ", text).strip()
+    try:
+        cap = max(500, int(max_chars))
+    except (TypeError, ValueError):
+        cap = 8000
+    return text[:cap] or "(пусто)"
+
+
+def preview_screenshot(url, root):
+    """Скриншот страницы через headless-браузер, если он установлен. Возвращает путь или ''."""
+    for exe in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge"):
+        path = shutil.which(exe)
+        if not path:
+            continue
+        out = Path(root) / ".pocketcode" / "preview.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            subprocess.run(
+                [path, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+                 "--window-size=1280,900", "--screenshot=" + str(out), url],
+                capture_output=True, timeout=90)
+        except Exception:  # noqa: BLE001
+            continue
+        if out.is_file() and out.stat().st_size > 0:
+            return str(out)
+    return ""
+
+
+def execute_tool(run, name, args, profile=None):
     project = run.get("project") or "desktop"
     root = project_root(project)
     if root is None:
@@ -889,38 +1177,53 @@ def execute_tool(run, name, args):
             rel = p.relative_to(root).as_posix()
             if any(x in SKIP_DIRS for x in rel.split("/")[:-1]) or SKIP_FILE.match(p.name):
                 continue
-            out.append("%s (%d Б)" % (rel, p.stat().st_size))
+            try:
+                size = p.stat().st_size
+            except OSError:
+                continue
+            out.append("%s (%d Б)" % (rel, size))
         return "\n".join(out) or "Файлов нет"
 
     if name == "read_file":
         p = safe_path(root, args.get("path", ""))
         if p is None or not p.is_file():
             return "Ошибка: файл не найден"
-        if p.stat().st_size > MAX_FILE:
+        try:
+            too_big = p.stat().st_size > MAX_FILE
+        except OSError:
+            return "Ошибка: не удалось прочитать файл"
+        if too_big:
             return "Ошибка: файл слишком большой"
         try:
             lines = p.read_text(encoding="utf-8").splitlines()
-        except UnicodeDecodeError:
-            return "Ошибка: бинарный файл"
-        start = max(1, int(args.get("start") or 1))
-        end = int(args.get("end") or 0) or min(len(lines), start + 400)
+        except (OSError, UnicodeDecodeError):
+            return "Ошибка: не удалось прочитать файл (бинарный или нет доступа)"
+        start = max(1, _as_int(args.get("start"), 1))
+        end = _as_int(args.get("end"), 0) or min(len(lines), start + 400)
         end = min(len(lines), end)
         numbered = "\n".join("%5d| %s" % (i, lines[i - 1]) for i in range(start, end + 1))
         return _truncate("Файл %s, строки %d-%d из %d:\n%s" % (args.get("path"), start, end, len(lines), numbered))
 
     if name == "write_file":
+        if run.get("mode") == "plan" and not run.get("planApproved"):
+            return PLAN_BLOCK
         p = safe_path(root, args.get("path", ""))
         if p is None:
             return "Ошибка: недопустимый путь"
         text = str(args.get("text", ""))
         if len(text.encode("utf-8")) > MAX_FILE:
             return "Ошибка: файл слишком большой"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        except OSError as e:
+            return "Ошибка записи: " + mask(e)
         run["events"].append({"kind": "file", "path": args.get("path"), "text": "записан"})
         return "Записано: %s (%d строк)" % (args.get("path"), len(text.splitlines()))
 
     if name == "edit_file":
+        if run.get("mode") == "plan" and not run.get("planApproved"):
+            return PLAN_BLOCK
         p = safe_path(root, args.get("path", ""))
         if p is None or not p.is_file():
             return "Ошибка: файл не найден"
@@ -928,15 +1231,20 @@ def execute_tool(run, name, args):
         new = str(args.get("new", ""))
         if not old:
             return "Ошибка: пустой фрагмент для замены"
-        text = p.read_text(encoding="utf-8")
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return "Ошибка: не удалось прочитать файл"
         if old not in text:
             return "Ошибка: фрагмент не найден. Прочитай файл и повтори с точным текстом."
         count = text.count(old)
-        if count > 1:
+        try:
             p.write_text(text.replace(old, new, 1), encoding="utf-8")
+        except OSError as e:
+            return "Ошибка записи: " + mask(e)
+        if count > 1:
             result = "Заменено первое вхождение (%d совпадений)" % count
         else:
-            p.write_text(text.replace(old, new, 1), encoding="utf-8")
             result = "Заменено"
         run["events"].append({"kind": "file", "path": args.get("path"), "text": result})
         return result + ": %s" % args.get("path")
@@ -960,6 +1268,8 @@ def execute_tool(run, name, args):
         return "План обновлён (%d задач)" % len(tasks)
 
     if name == "bash":
+        if run.get("mode") == "plan" and not run.get("planApproved"):
+            return PLAN_BLOCK
         cmd = str(args.get("command", "")).strip()
         if not cmd:
             return "Ошибка: пустая команда"
@@ -989,7 +1299,129 @@ def execute_tool(run, name, args):
         except Exception as e:
             return "Ошибка запуска: " + mask(e)
 
+    if name == "web_search":
+        res = web_search(args.get("query", ""), args.get("limit") or 5)
+        if res.get("error"):
+            return res["error"]
+        rows = res.get("results") or []
+        return "\n".join("%d. %s\n   %s" % (i + 1, r["title"], r["url"]) for i, r in enumerate(rows)) or "Ничего не нашлось"
+
+    if name == "fetch_url":
+        return fetch_url(args.get("url", ""), args.get("max_chars") or 8000)
+
+    if name == "preview":
+        url = str(args.get("url") or "").strip()
+        chk = preview_check(url)
+        # Интерфейс увидит это и откроет страницу во вкладке «Браузер».
+        run["preview"] = {"url": url, "ts": now_ms()}
+        shot = ""
+        if chk.get("ok") and args.get("screenshot", True):
+            shot = preview_screenshot(url, root)
+        lines = []
+        if chk.get("ok"):
+            lines.append("Страница открылась: HTTP %s %s" % (chk.get("status"), chk.get("type") or ""))
+            if chk.get("title"):
+                lines.append("Заголовок: " + chk["title"])
+            lines.append("Размер: %d байт" % chk.get("bytes", 0))
+            if chk.get("text"):
+                lines.append("Текст: " + chk["text"][:800])
+        else:
+            lines.append(chk.get("error") or "Не открылось")
+        if shot:
+            lines.append("Скриншот: " + shot + " (открой в разделе «Файлы»)")
+        elif chk.get("ok"):
+            lines.append("Скриншот недоступен: нет headless-браузера (chromium/chrome).")
+        return "\n".join(lines)
+
+    if name == "question":
+        q = str(args.get("question") or "").strip()
+        if not q:
+            return "Ошибка: пустой вопрос"
+        options = [str(o) for o in (args.get("options") or [])][:10]
+        run["pending"] = {"id": secrets.token_hex(4), "kind": "question", "question": q, "options": options}
+        run["approve"].clear()
+        run["approve_result"] = None
+        run["answer"] = None
+        deadline = time.time() + 600
+        while time.time() < deadline and not run["cancel"].is_set():
+            if run["approve"].wait(0.5):
+                break
+        answer = run.get("answer")
+        run["pending"] = None
+        if run["cancel"].is_set():
+            return "Пользователь остановил задачу"
+        if answer is None or str(answer).strip() == "":
+            return "Пользователь не ответил на вопрос"
+        return "Ответ пользователя: " + str(answer)[:4000]
+
+    if name == "present_plan":
+        plan = str(args.get("plan") or "").strip()
+        tasks = [str(t) for t in (args.get("tasks") or [])][:30]
+        if tasks:
+            run["plan"] = tasks
+        if not plan:
+            return "Ошибка: пустой план"
+        run["pending"] = {"id": secrets.token_hex(4), "kind": "plan", "plan": plan[:6000], "tasks": tasks}
+        run["approve"].clear()
+        run["approve_result"] = None
+        deadline = time.time() + 1800
+        while time.time() < deadline and not run["cancel"].is_set():
+            if run["approve"].wait(0.5):
+                break
+        approved = run.get("approve_result") is True
+        run["pending"] = None
+        if run["cancel"].is_set():
+            return "Пользователь остановил задачу"
+        if approved:
+            run["planApproved"] = True
+            return "План одобрен пользователем. Выполняй его по шагам."
+        return "Пользователь отклонил план. Спроси, что изменить, и предложи исправленный план."
+
+    if name == "subagent":
+        if profile is None:
+            return "Ошибка: подагент недоступен без профиля модели"
+        prompt = str(args.get("prompt") or "").strip()
+        if not prompt:
+            return "Ошибка: пустая задача подагента"
+        return run_subagent(run, profile, prompt, str(args.get("description") or ""))
+
     return "Неизвестный инструмент: " + str(name)
+
+
+def run_subagent(parent, profile, prompt, description=""):
+    """Подагент: свежий контекст, свой цикл инструментов, без вложенных подагентов."""
+    run_event(parent, "subagent", text=(description or prompt)[:200])
+    messages = [
+        {"role": "system", "content": (
+            "Ты подагент внутри PocketCode. Выполни порученную часть работы и верни краткий результат. "
+            "Не вызывай subagent. Работай в том же проекте, инструменты доступны."
+        )},
+        {"role": "user", "content": str(prompt)[:20000]},
+    ]
+    tools = [t for t in TOOL_SCHEMA if t["function"]["name"] != "subagent"]
+    answer = ""
+    for _ in range(6):
+        if parent["cancel"].is_set():
+            return "Остановлено пользователем"
+        msg, _usage = call_llm_with_fallback(profile, messages, tools)
+        content = _content_text(msg.get("content"))
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            answer = content
+            break
+        messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+        for tc in calls:
+            fn = (tc.get("function") or {}) if isinstance(tc, dict) else {}
+            name = str(fn.get("name") or "")
+            raw = fn.get("arguments") or "{}"
+            try:
+                args = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            except ValueError:
+                args = {}
+            res = execute_tool(parent, name, args, profile=profile)
+            messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": res[:12000]})
+    run_event(parent, "subagent_done", text=(answer or "")[:300])
+    return answer or "Подагент не дал ответа"
 
 
 # ---------- запуск агента ----------
@@ -1020,18 +1452,34 @@ def agent_worker(job_id, session_id, text, mode="agent"):
     max_steps = 4 if s["ecoMode"] else (8 if s["leanCalls"] else 16)
     max_msgs, max_chars = history_budget()
     history = trim_history(messages_for(session_id)[:-1], max_msgs, max_chars)
-    messages = [{"role": "system", "content": build_system_prompt(project) + route_note}] + history + [{"role": "user", "content": text}]
-    seen = {}
-    final = ""
-    steps = 0
-    fix_attempts = 0
-    used_prompt = used_completion = 0
     route = fx.route_step(text) if s["featRouter"] else "strong"
     route_note = ""
     if mode == "agent" and s["featRouter"]:
         route_note = ("\nСложность задачи оценена как «%s»: %s" % (
             route, "действуй простыми точечными правками, не разворачивай большой план"
             if route == "cheap" else "сначала короткий план файлов, затем правки с проверкой"))
+    plan_note = "" if mode != "plan" else (
+        "\nСейчас РЕЖИМ ПЛАНА: только исследуй (list_files, read_file, grep), не меняй файлы и не запускай команды. "
+        "Когда план готов, вызови present_plan с коротким планом и списком задач; после одобрения выполни его.")
+    user_msg = {"role": "user", "content": text}
+    img = run.get("image")
+    if img and Path(img).is_file():
+        try:
+            mime = (mimetypes.guess_type(img)[0] or "").lower()
+            if mime.startswith("image/") and Path(img).stat().st_size <= MAX_IMAGE:
+                b64 = base64.b64encode(Path(img).read_bytes()).decode()
+                user_msg["content"] = [
+                    {"type": "text", "text": text},
+                    {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mime, b64)}},
+                ]
+        except (OSError, ValueError):  # noqa: BLE001
+            pass
+    messages = [{"role": "system", "content": build_system_prompt(project) + route_note + plan_note}] + history + [user_msg]
+    seen = {}
+    final = ""
+    steps = 0
+    fix_attempts = 0
+    used_prompt = used_completion = 0
     try:
         while steps < max_steps:
             if run["cancel"].is_set():
@@ -1064,7 +1512,13 @@ def agent_worker(job_id, session_id, text, mode="agent"):
                     run_event(run, "tool_cached", name=name)
                 else:
                     run_event(run, "tool_start", name=name, args=_truncate(json.dumps(args, ensure_ascii=False), 700))
-                    result = execute_tool(run, name, args)
+                    hook_before = run_hook("before_tool", run, name, args)
+                    result = execute_tool(run, name, args, profile=profile)
+                    hook_after = run_hook("after_tool", run, name, args, result)
+                    if hook_before:
+                        result = "[хук до] " + hook_before + "\n" + result
+                    if hook_after:
+                        result = result + "\n[хук после] " + hook_after
                     if name in ("bash", "shell"):
                         fx.audit_bash(args.get("cmd") or args.get("command") or raw_args,
                                       args.get("cwd") or "", "Traceback" not in result)
@@ -1104,11 +1558,47 @@ def agent_worker(job_id, session_id, text, mode="agent"):
     run["steps"] = steps
 
 
-def start_run(session_id, text, mode="agent"):
+def validate_image(path):
+    """Проверяет вложение: это картинка разумного размера. Возвращает (Path, mime)."""
+    p = Path(str(path or ""))
+    if not p.is_file():
+        raise ValueError("Картинка не найдена")
+    mime = (mimetypes.guess_type(p.name)[0] or "").lower()
+    if not mime.startswith("image/"):
+        raise ValueError("Можно прикрепить только картинку (png, jpg, webp, gif)")
+    try:
+        size = p.stat().st_size
+    except OSError:
+        size = 0
+    if size > MAX_IMAGE:
+        raise ValueError("Картинка больше %d МБ" % (MAX_IMAGE // 1_000_000))
+    return p, mime
+
+
+def start_run(session_id, text, mode="agent", image=None):
     profile = active_profile()
     if profile is None:
         raise ValueError("Сначала сохрани и выбери провайдера в разделе «Модели и ключи»")
     project = session_project(session_id)
+    # Свои слэш-команды работают и из родного окна, и из API/телефона.
+    text = expand_command(text, project)
+    # Картинку копируем в проект: она переживёт отправку и попадёт в «Артефакты».
+    image_path = ""
+    if image:
+        src, _ = validate_image(image)
+        size = src.stat().st_size
+        root = project_root(project)
+        if root is not None:
+            dst_dir = root / ".pocketcode" / "attachments"
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            # time_ns + случайный хвост: две картинки с одинаковым именем не перезапишут друг друга.
+            dst = dst_dir / ("%d-%s-%s" % (time.time_ns(), secrets.token_hex(3),
+                                           re.sub(r"[^\w.\-]+", "_", src.name)))
+            try:
+                shutil.copy2(src, dst)
+                image_path = str(dst)
+            except OSError:
+                image_path = str(src) if size <= MAX_IMAGE else ""
     with RUN_LOCK:
         for r in RUNS.values():
             if r.get("session") == session_id and r.get("status") == "running":
@@ -1116,15 +1606,16 @@ def start_run(session_id, text, mode="agent"):
         job = secrets.token_hex(8)
         run = {
             "id": job, "session": session_id, "project": project, "status": "running",
-            "events": [], "text": "", "error": "", "plan": [],
-            "pending": None, "approve": threading.Event(), "approve_result": None,
+            "events": [], "text": "", "error": "", "plan": [], "mode": mode, "planApproved": False,
+            "pending": None, "approve": threading.Event(), "approve_result": None, "answer": None,
             "cancel": threading.Event(), "snapshot": "", "autoApprove": settings().get("autoApprove"),
+            "image": image_path,
         }
         RUNS[job] = run
         if len(RUNS) > 30:
             for old in [k for k, v in list(RUNS.items()) if v.get("status") != "running"][:-10]:
                 RUNS.pop(old, None)
-    add_message("user", text, session_id)
+    add_message("user", text, session_id, extra={"image": Path(image_path).name} if image_path else None)
     send_later("message", {"role": "user", "text": text}, project)
     threading.Thread(target=agent_worker, args=(job, session_id, text, mode), daemon=True).start()
     return job
@@ -1138,7 +1629,7 @@ def run_state(job):
         "id": run["id"], "status": run["status"], "text": run.get("text", ""),
         "error": run.get("error", ""), "events": run.get("events", [])[-200:],
         "pending": run.get("pending"), "plan": run.get("plan", []),
-        "snapshot": run.get("snapshot", ""), "session": run.get("session"),
+        "preview": run.get("preview"), "snapshot": run.get("snapshot", ""), "session": run.get("session"),
     }
 
 
@@ -1593,12 +2084,25 @@ def decrypt_payload(body, password):
 
 def access_token():
     if not TOKEN_FILE.exists():
-        TOKEN_FILE.write_text(secrets.token_urlsafe(24), encoding="utf-8")
+        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
         try:
-            os.chmod(TOKEN_FILE, 0o600)
+            # Создаём сразу с правами 600: иначе токен на миг доступен всем.
+            fd = os.open(str(TOKEN_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(secrets.token_urlsafe(24))
+        except FileExistsError:
+            pass
         except OSError as e:
-            sys.stderr.write("Внимание: не удалось ограничить права токена (%s)\n" % mask(e))
-    return TOKEN_FILE.read_text(encoding="utf-8").strip()
+            # Не зовём mask(): он сам читает токен, получилась бы рекурсия.
+            sys.stderr.write("Внимание: не удалось создать файл токена (%s)\n" % e)
+    try:
+        os.chmod(TOKEN_FILE, 0o600)
+    except OSError as e:
+        sys.stderr.write("Внимание: не удалось ограничить права токена (%s)\n" % e)
+    try:
+        return TOKEN_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def mask(text):
@@ -1722,7 +2226,12 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", "0") or 0)
         if n <= 0 or n > 20_000_000:
             raise ValueError("Некорректный размер запроса")
-        return json.loads(self.rfile.read(n).decode("utf-8", "replace"))
+        raw = self.rfile.read(n).decode("utf-8", "replace")
+        try:
+            return json.loads(raw)
+        except ValueError:
+            # Зашифрованный пакет синхронизации — не JSON, отдаём как есть.
+            return raw
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -1920,7 +2429,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             b = self.body()
             path = urlparse(self.path).path
-            if not isinstance(b, dict):
+            if isinstance(b, str):
+                # Строка допустима только для E2E-пакета синхронизации.
+                if path != "/api/sync/push":
+                    self.send({"error": "Нужен JSON"}, 400); return
+            elif not isinstance(b, dict):
                 b = {}
             self._t0 = time.time()
             if not RATE.allow(self.client_address[0]):
@@ -2266,6 +2779,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.token_ok():
                     self.send({"error": "token required"}, 401); return
                 cfg = load_json(SYNC_CONFIG, {})
+                if cfg.get("password") and not (isinstance(b, str) and b.startswith("PCENC1:")):
+                    # Если E2E включён, любой открытый JSON (в т.ч. строкой) — обход шифрования.
+                    self.send({"error": "E2E: нужен зашифрованный пакет (PCENC1)"}, 400); return
                 payload, valid = decrypt_payload(b, cfg.get("password", ""))
                 if not valid:
                     self.send({"error": "bad encrypted payload or wrong password"}, 400); return
@@ -2395,7 +2911,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.send(fx.settings_packet(settings()))
             elif path == "/api/sync/history":
-                self.send({"history": fx.sync_log_recent(int(one("n") or 50))})
+                self.send({"history": fx.sync_log_recent(int(b.get("n") or 50))})
             elif path == "/api/sync/handoff":
                 self.send(fx.make_handoff(platform.node(), str(b.get("project") or ""),
                                           str(b.get("task") or ""), str(b.get("notes") or "")))
@@ -2989,6 +3505,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(fx.reading_time(b.get("text"), b.get("wpm")))
             else:
                 self.send({"error": "not found"}, 404)
+        except ValueError as e:
+            self.send({"error": mask(e)}, 400)
         except Exception as e:
             self.send({"error": mask(e)}, 500)
 

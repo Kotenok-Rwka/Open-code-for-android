@@ -48,7 +48,7 @@ object I18n {
     private var templates: List<Template> = emptyList()
     private var byPrefix: Map<String, List<Template>> = emptyMap()
     private var generic: List<Template> = emptyList()
-    private val cache = HashMap<String, String>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** Онлайн-перевод для языков без встроенного файла: включается пользователем, кэш хранится на устройстве. */
     var online by mutableStateOf(false)

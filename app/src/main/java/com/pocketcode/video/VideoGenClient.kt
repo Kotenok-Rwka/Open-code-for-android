@@ -307,7 +307,8 @@ class VideoGenerator(
 
     /** Скачивает файл. Ключ Google отправляем только на адреса Google, чужим хостам ключ не показываем. */
     private suspend fun download(c: OkHttpClient, url: String, googleKey: String?): ByteArray {
-        val google = url.contains("googleapis.com")
+        val google = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+            .let { it == "googleapis.com" || it.endsWith(".googleapis.com") }
         val u = if (google && !url.contains("alt=media") && url.contains("/files/")) url + (if ('?' in url) "&" else "?") + "alt=media" else url
         val req = Request.Builder().url(u).apply { if (googleKey != null && google) header("x-goog-api-key", googleKey) }.get().build()
         return suspendCancellableCoroutine { cont ->

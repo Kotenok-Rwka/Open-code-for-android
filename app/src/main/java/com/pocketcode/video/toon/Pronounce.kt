@@ -110,9 +110,9 @@ object Pronounce {
             words(h.toLong()) + " " + minutes
         }
         t = decimalRx.replace(t) { m ->
-            val whole = m.groupValues[1].toLong()
+            val whole = m.groupValues[1].toLongOrNull() ?: return@replace m.value
             val fr = m.groupValues[2]
-            val f = fr.toLong()
+            val f = fr.toLongOrNull() ?: return@replace m.value
             val wholeForm = if (whole % 10 == 1L && whole % 100 != 11L) "целая" else "целых"
             val fracForm = when (fr.length) {
                 1 -> if (f % 10 == 1L && f != 11L) "десятая" else "десятых"

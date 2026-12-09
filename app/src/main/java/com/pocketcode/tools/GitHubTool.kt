@@ -319,7 +319,7 @@ class GitHubTool(private val ws: Workspace, private val token: () -> String) : T
             }
             "checks" -> {
                 val ref = input.str("ref") ?: (if (remote) defaultBranch(repo) else branch())
-                val runs = call("GET", "/repos/$repo/commits/$ref/check-runs?per_page=30").jsonObject["check_runs"]?.jsonArray ?: JsonArray(emptyList())
+                val runs = call("GET", "/repos/$repo/commits/${GitHubRefs.enc(ref)}/check-runs?per_page=30").jsonObject["check_runs"]?.jsonArray ?: JsonArray(emptyList())
                 if (runs.isEmpty()) "Проверок нет."
                 else runs.joinToString("\n") { val o = it.jsonObject; "${o.s("name")}: ${o.s("status")} ${o.s("conclusion")}" }
             }

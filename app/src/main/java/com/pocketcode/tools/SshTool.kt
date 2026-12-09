@@ -62,28 +62,29 @@ class SshTool(
                 require(local.isFile) { "Файл не найден: ${local.path}" }
                 val remote = input.need("remote_path")
                 require(remote.matches(Regex("""[^\n\r'\\]+"""))) { "Некорректный удалённый путь" }
-                shell.command(scpArgs(p, keyFile, local.absolutePath, "${p.user}@${p.host}:$remote"), password)
+                shell.command(scpArgs(p, keyFile, local.absolutePath, "${p.user}@${p.host}:$remote", password.isNotEmpty()), password)
             }
             input.str("download") != null -> {
                 val remote = input.need("download")
                 require(remote.matches(Regex("""[^\n\r'\\]+"""))) { "Некорректный удалённый путь" }
                 val localDir = (workspace?.root ?: File("/work")).canonicalFile
-                shell.command(scpArgs(p, keyFile, "${p.user}@${p.host}:$remote", localDir.absolutePath), password)
+                shell.command(scpArgs(p, keyFile, "${p.user}@${p.host}:$remote", localDir.absolutePath, password.isNotEmpty()), password)
             }
             else -> {
                 val cmd = input.need("command")
-                shell.command(SshProfiles.sshArgs(p, cmd, keyFile), password)
+                shell.command(SshProfiles.sshArgs(p, cmd, keyFile, password.isNotEmpty()), password)
             }
         }
         if (password.isNotEmpty()) result.replace(password, "***") else result
     }
 
-    private fun scpArgs(p: SshProfile, key: File?, from: String, to: String): List<String> = buildList {
+    private fun scpArgs(p: SshProfile, key: File?, from: String, to: String, password: Boolean = false): List<String> = buildList {
         add("scp")
         if (!p.strictHostKey) { add("-o"); add("StrictHostKeyChecking=no"); add("-o"); add("UserKnownHostsFile=/dev/null") }
         if (key != null) { add("-i"); add(key.absolutePath) }
         add("-P"); add(p.port.toString())
-        add("-o"); add("BatchMode=yes")
+        // как и в ssh: BatchMode мешает sshpass ввести пароль
+        if (!password) { add("-o"); add("BatchMode=yes") }
         add("-o"); add("ConnectTimeout=15")
         add(from); add(to)
     }

@@ -148,6 +148,8 @@ class Compactor(private val llm: LlmClient, private val limitTokens: Int) {
                     is Block.Image -> sb.append("[пользователь приложил изображение]\n")
                     is Block.ToolResult ->
                         sb.append(if (b.isError) "TOOL ERROR: " else "TOOL RESULT: ").append(b.content.take(800)).append('\n')
+                    // Размышления модели в пересказ не берём: они не несут результата работы.
+                    is Block.Thinking -> {}
                 }
             }
         }
@@ -203,6 +205,7 @@ class Compactor(private val llm: LlmClient, private val limitTokens: Int) {
                     is Block.ToolUse -> b.name.length + b.input.toString().length
                     is Block.ToolResult -> b.content.length
                     is Block.Image -> 4500 // ≈1500 токенов
+                    is Block.Thinking -> b.thinking.length + b.signature.length + (b.redacted?.length ?: 0)
                 }
             }
             return chars / 3

@@ -53,10 +53,20 @@ data class SyncResult(val ok: Boolean, val message: String)
  * Синхронизация проектов между телефонами через приватный репозиторий GitHub (работает из любых сетей, своего сервера не нужно).
  * Рабочая копия лежит в filesDir/sync/work: projects/<имя>/ — копии проектов, remote/ — очередь удалённых задач.
  */
-class SyncManager(private val app: Context, private val projectDir: (String) -> File) {
-    private val work = File(app.filesDir, "sync/work")
-    private val mutex = Mutex()
+class SyncManager(private val work: File, private val projectDir: (String) -> File) {
+    companion object {
+        // Рабочая git-копия общая на процесс, а SyncManager у каждой вкладки свой:
+        // мьютекс на экземпляр не защищает от одновременного JGit из двух вкладок.
+        private val locks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+        private fun lockFor(dir: File): Mutex =
+            locks.computeIfAbsent(runCatching { dir.canonicalFile.path }.getOrElse { dir.absoluteFile.path }) { Mutex() }
+    }
+
+    private val mutex by lazy { lockFor(work) }
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+
+    /** Сколько задача может висеть в running без обновления, прежде чем считаться брошенной. */
+    private val runningTtlMs = 45 * 60_000L
 
     private val skipDirs = setOf(".git", "node_modules", "__pycache__", ".gradle", "build", "dist", ".venv", "venv", ".idea", ".cache", ".next", "target")
     private val skipFile = Regex("""(^\.env.*|.*\.(pem|key|keystore|jks|p12|pyc|class|apk|aab|zip|so)$|^id_(rsa|ed25519).*)""", RegexOption.IGNORE_CASE)
@@ -76,15 +86,16 @@ class SyncManager(private val app: Context, private val projectDir: (String) -> 
     }
 
     /** Копирует src в dst (только отличающиеся файлы). Возвращает число изменений. */
-    private fun mirror(src: File, dst: File): Int {
+    internal fun mirror(src: File, dst: File): Int {
         var changed = 0
         var count = 0
+        var budgetHit = false
         dst.mkdirs()
         src.walkTopDown().onEnter { d -> d == src || !skipped(d.relativeTo(src).invariantSeparatorsPath, true) }.forEach { f ->
             if (!f.isFile) return@forEach
             val rel = f.relativeTo(src).invariantSeparatorsPath
             if (skipped(rel, false) || f.length() > maxFile) return@forEach
-            if (++count > maxFiles) return@forEach
+            if (++count > maxFiles) { budgetHit = true; return@forEach }
             val t = File(dst, rel)
             if (!t.isFile) {
                 t.parentFile?.mkdirs()
@@ -92,6 +103,8 @@ class SyncManager(private val app: Context, private val projectDir: (String) -> 
                 t.setLastModified(f.lastModified())
                 changed++
             } else if (!sameContent(f, t)) {
+                // Крупный файл в dst не синхронизируется: в src могла остаться старая копия, не затираем ею новое.
+                if (t.length() > maxFile && t.lastModified() > f.lastModified()) return@forEach
                 // менялись с обеих сторон — локальную версию сохраняем рядом, берём входящую
                 val localCopy = File(t.parentFile, t.name + ".conflict-local")
                 if (!localCopy.isFile) runCatching { t.copyTo(localCopy, overwrite = true) }
@@ -100,11 +113,14 @@ class SyncManager(private val app: Context, private val projectDir: (String) -> 
                 changed++
             }
         }
-        // удаляем в dst то, чего нет в src (кроме пропускаемого)
+        // Лимит файлов не даёт понять, что попало в рабочую копию, — удаление в таком проходе опасно.
+        if (budgetHit) return changed
+        // удаляем в dst то, чего нет в src (кроме пропускаемого и того, что не синхронизируется)
         dst.walkBottomUp().forEach { t ->
             if (t == dst) return@forEach
             val rel = t.relativeTo(dst).invariantSeparatorsPath
             if (skipped(rel, t.isDirectory)) return@forEach
+            if (t.isFile && (t.length() > maxFile || rel.endsWith(".conflict-local"))) return@forEach
             val s = File(src, rel)
             if (t.isFile && !s.exists()) { t.delete(); changed++ }
             else if (t.isDirectory && !s.exists() && (t.list()?.isEmpty() == true)) t.delete()
@@ -198,6 +214,8 @@ class SyncManager(private val app: Context, private val projectDir: (String) -> 
                     }
                     SyncResult(true, "Готово: отправлено файлов $pushedFiles, получено $pulledFiles.$note")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 SyncResult(false, "Ошибка синхронизации: ${e.message ?: e.javaClass.simpleName}")
             }
@@ -212,32 +230,56 @@ class SyncManager(private val app: Context, private val projectDir: (String) -> 
     private fun inbox() = File(work, "remote/inbox").also { it.mkdirs() }
     private fun outbox() = File(work, "remote/outbox").also { it.mkdirs() }
 
+    private fun writeJson(f: File, text: String) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(f)) { f.writeText(text); tmp.delete() }
+    }
+
     fun addTask(project: String, prompt: String, device: String): RemoteTask {
         val id = System.currentTimeMillis().toString() + "-" + (1000..9999).random()
         val t = RemoteTask(id, project, prompt, device, System.currentTimeMillis())
-        File(inbox(), "$id.json").writeText(json.encodeToString(t))
+        writeJson(File(inbox(), "$id.json"), json.encodeToString(t))
         return t
     }
 
     fun writeState(st: RemoteState) {
-        File(outbox(), "${st.id}.json").writeText(json.encodeToString(st.copy(updated = System.currentTimeMillis())))
+        writeJson(File(outbox(), "${st.id}.json"), json.encodeToString(st.copy(updated = System.currentTimeMillis())))
     }
 
     fun rows(): List<RemoteRow> {
         val tasks = inbox().listFiles { f -> f.extension == "json" }?.mapNotNull { f ->
             runCatching { json.decodeFromString<RemoteTask>(f.readText()) }.getOrNull()
         }.orEmpty()
+        val now = System.currentTimeMillis()
         return tasks.map { t ->
             val st = runCatching { json.decodeFromString<RemoteState>(File(outbox(), "${t.id}.json").readText()) }.getOrNull()
-            RemoteRow(t, st)
+            // Исполнитель мог закрыться посреди задачи: не показываем вечное running.
+            val shown = if (st != null && st.status == "running" && now - st.updated > runningTtlMs) {
+                st.copy(status = "timeout", answer = "Нет ответа дольше ${runningTtlMs / 60_000} мин: исполнитель, похоже, закрылся. Задачу можно взять заново.")
+            } else st
+            RemoteRow(t, shown)
         }.sortedByDescending { it.task.created }
     }
 
     /** Задачи, которые ещё никто не выполнил. */
     fun pending(): List<RemoteTask> = rows().filter { it.state == null }.map { it.task }.sortedBy { it.created }
 
+    /**
+     * Атомарно берёт следующую задачу и сразу помечает её running: вторая вкладка
+     * (или второй телефон) уже не возьмёт ту же задачу. Просроченный running берётся заново.
+     */
+    suspend fun claimNext(device: String): RemoteTask? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val t = rows().firstOrNull { it.state == null || it.state.status == "timeout" }?.task
+                ?: return@withLock null
+            writeState(RemoteState(t.id, "running", "", device))
+            t
+        }
+    }
+
     fun clearFinished() {
-        for (r in rows()) if (r.state?.status == "done" || r.state?.status == "error") {
+        for (r in rows()) if (r.state?.status == "done" || r.state?.status == "error" || r.state?.status == "timeout") {
             File(inbox(), "${r.task.id}.json").delete(); File(outbox(), "${r.task.id}.json").delete()
         }
     }

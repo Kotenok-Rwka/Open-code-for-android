@@ -23,6 +23,22 @@ object P2PSync {
     @Volatile var lastPacket: String = ""
         private set
 
+    /** Код сопряжения: приёмник без него пакеты не принимает. Показывается на экране. */
+    @Volatile private var secret: String = ""
+    val pairCode: String get() = secret
+
+    // 8 символов без похожих (0/o, 1/l/i) — перебор по сети становится нереальным.
+    private const val CODE_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"
+    private fun newSecret(): String = buildString {
+        repeat(8) { append(CODE_ALPHABET[kotlin.random.Random.nextInt(CODE_ALPHABET.length)]) }
+    }
+
+    // Неудачные попытки по IP: не больше 20 в минуту, иначе код можно перебрать.
+    private val badAttempts = java.util.concurrent.ConcurrentHashMap<String, LongArray>()
+
+    /** Кто читает принятые пакеты (чат). Вызывается из сетевого потока. */
+    @Volatile var onPacket: ((String) -> Unit)? = null
+
     fun localIp(): String = runCatching {
         NetworkInterface.getNetworkInterfaces().toList()
             .flatMap { it.inetAddresses.toList() }
@@ -32,9 +48,13 @@ object P2PSync {
 
     fun isRunning(): Boolean = server?.isClosed == false
 
-    fun start() {
-        if (isRunning()) return
-        server = ServerSocket(PORT, 4, InetAddress.getByName("0.0.0.0")).apply { soTimeout = 500 }
+    fun start(): Boolean {
+        if (isRunning()) return true
+        secret = newSecret()
+        val ok = runCatching {
+            server = ServerSocket(PORT, 4, InetAddress.getByName("0.0.0.0")).apply { soTimeout = 500 }
+        }.isSuccess
+        if (!ok) return false
         Thread {
             while (!Thread.currentThread().isInterrupted) {
                 val s = try { server?.accept() } catch (_: java.net.SocketTimeoutException) { continue } catch (_: Exception) { break } ?: break
@@ -53,11 +73,37 @@ object P2PSync {
                         }
                         line() // строка запроса
                         var len = 0
+                        var token = ""
                         while (true) {
                             val h = line()
                             if (h.isEmpty()) break
                             if (h.startsWith("Content-Length:", ignoreCase = true)) len = h.substringAfter(':').trim().toIntOrNull() ?: 0
+                            if (h.startsWith("X-PocketCode-Token:", ignoreCase = true)) token = h.substringAfter(':').trim().lowercase()
                         }
+                        // Без кода в той же Wi-Fi сети любой мог бы подсунуть агенту свою задачу.
+                        val want = secret
+                        val authorized = want.isEmpty() ||
+                            java.security.MessageDigest.isEqual(token.toByteArray(), want.toByteArray())
+                        val ip = runCatching { sock.inetAddress?.hostAddress.orEmpty() }.getOrDefault("")
+                        if (!authorized) {
+                            val now = System.currentTimeMillis()
+                            val tooMany = synchronized(badAttempts) {
+                                val rec = badAttempts[ip]
+                                if (rec == null || now - rec[1] > 60_000) {
+                                    badAttempts[ip] = longArrayOf(1, now); false
+                                } else {
+                                    rec[0] += 1; rec[0] > 20
+                                }
+                            }
+                            val body = (if (tooMany) "{\"ok\":false,\"error\":\"too many attempts\"}"
+                                        else "{\"ok\":false,\"error\":\"bad token\"}").toByteArray()
+                            val reason = if (tooMany) "429 Too Many Requests" else "401 Unauthorized"
+                            sock.getOutputStream().write(
+                                "HTTP/1.1 $reason\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body,
+                            )
+                            return@runCatching
+                        }
+                        synchronized(badAttempts) { badAttempts.remove(ip) }
                         len = len.coerceIn(0, 2_000_000)
                         val buf = ByteArray(len)
                         var got = 0
@@ -66,7 +112,11 @@ object P2PSync {
                             if (n < 0) break
                             got += n
                         }
-                        if (got > 0) lastPacket = String(buf, 0, got, Charsets.UTF_8)
+                        if (got > 0) {
+                            val packet = String(buf, 0, got, Charsets.UTF_8)
+                            lastPacket = packet
+                            onPacket?.invoke(packet)
+                        }
                         val body = "{\"ok\":true}".toByteArray()
                         sock.getOutputStream().write(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body,
@@ -75,15 +125,22 @@ object P2PSync {
                 }
             }
         }.apply { isDaemon = true; name = "pocketcode-p2p" }.start()
+        return true
     }
 
-    fun stop() { runCatching { server?.close() }; server = null }
+    fun stop() {
+        runCatching { server?.close() }
+        server = null
+        secret = ""
+    }
 
-    suspend fun send(host: String, payload: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun send(host: String, payload: String, code: String = ""): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(host.matches(Regex("""[0-9.]+"""))) { "Некорректный IP" }
-            val client = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()
+            val client = Net.client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
             val req = Request.Builder().url("http://$host:$PORT/sync")
+                // Код на экране в нижнем регистре: ввод «ABC…» не должен ломать сопряжение.
+                .apply { if (code.isNotBlank()) header("X-PocketCode-Token", code.trim().lowercase()) }
                 .post(payload.toByteArray().toRequestBody("application/json".toMediaType())).build()
             client.newCall(req).execute().use { if (it.isSuccessful) "Отправлено" else error("HTTP ${it.code}") }
         }

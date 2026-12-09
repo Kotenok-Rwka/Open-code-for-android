@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.os.Build
 import com.pocketcode.formatSize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -63,11 +65,12 @@ shift 2>/dev/null
 case "§CMD" in
   add)
     PKGS=""
+    SKIP=""
     for a in "§@"; do
       case "§a" in
         --no-cache|--update-cache|-q|--quiet) ;;
-        --virtual) ;;
-        *) PKGS="§PKGS §(map "§a")" ;;
+        --virtual) SKIP=1 ;;
+        *) if [ -n "§SKIP" ]; then SKIP=""; else PKGS="§PKGS §(map "§a")"; fi ;;
       esac
     done
     [ -z "§PKGS" ] && exit 0
@@ -151,6 +154,9 @@ class LinuxEnv(private val context: Context) {
     }
 
     companion object {
+        /** Установка/удаление делят одну папку rootfs: вкладки должны ждать друг друга. */
+        private val INSTALL_LOCK = Mutex()
+
         /** Имя вшитого в APK архива Alpine для архитектуры [arch] (aarch64 или armv7). */
         fun bundledAssetName(arch: String): String = "linux/alpine-$arch.tar.gz"
     }
@@ -225,14 +231,14 @@ class LinuxEnv(private val context: Context) {
 
     /** Скачивает и распаковывает rootfs, затем проверяет, что proot вообще работает. */
     suspend fun install(onProgress: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        // Установка из двух вкладок одновременно не должна перемешивать файлы.
+        INSTALL_LOCK.withLock {
         val arch = alpineArch() ?: error("Эта архитектура процессора не поддерживается")
         require(prootBin.exists()) { "В приложении нет proot для этого телефона" }
         val ubuntu = flavor == RootFsChoice.UBUNTU.name
         val distro = if (ubuntu) "Ubuntu" else "Alpine Linux"
+        // Старый rootfs не трогаем до успешной распаковки: неудачное скачивание его не стирает.
         base.mkdirs()
-        marker.delete()
-        rootfs.deleteRecursively()
-        rootfs.mkdirs()
 
         val archive = File(base, "rootfs.tar.gz")
         val client = OkHttpClient.Builder()
@@ -294,29 +300,63 @@ class LinuxEnv(private val context: Context) {
         if (!ok) error("Не удалось скачать $distro: $lastError")
 
         onProgress("Распаковываю…")
-        extract(archive, rootfs)
+        val staging = File(base, "rootfs.staging")
+        staging.deleteRecursively()
+        staging.mkdirs()
+        try {
+            extract(archive, staging)
+        } catch (t: Throwable) {
+            staging.deleteRecursively()
+            throw t
+        }
         archive.delete()
-        if (ubuntu) installApkCompat()
-        refreshDns()
-        File(rootfs, "tmp").mkdirs()
-        File(rootfs, "root").mkdirs()
 
-        onProgress("Проверяю запуск…")
-        val tries = listOf(false to false, true to false, true to true, false to true)
-        val log = StringBuilder()
-        var worked = false
-        for ((ns, nl) in tries) {
-            noSeccomp = ns; noLink = nl
-            val o = probe()
-            if (o.contains("pocketcode-ok")) { worked = true; break }
-            log.append("— без seccomp=$ns, без link2symlink=$nl:\n").append(o.take(700)).append("\n")
+        // Меняем rootfs только после успешной распаковки; старый держим, пока proot не проверен.
+        val backup = File(base, "rootfs.old")
+        backup.deleteRecursively()
+        val hadOld = rootfs.exists()
+        if (hadOld && !rootfs.renameTo(backup)) {
+            staging.deleteRecursively()
+            error("Не удалось заменить Linux: старая папка rootfs занята")
         }
-        if (!worked) {
+        if (!staging.renameTo(rootfs)) {
+            if (hadOld) backup.renameTo(rootfs)
+            staging.deleteRecursively()
+            error("Не удалось заменить Linux: новая папка не переименовалась")
+        }
+        val oldMarker = marker.takeIf { it.isFile }?.readText()
+        marker.delete()
+        try {
+            if (ubuntu) installApkCompat()
+            refreshDns()
+            File(rootfs, "tmp").mkdirs()
+            File(rootfs, "root").mkdirs()
+
+            onProgress("Проверяю запуск…")
+            val tries = listOf(false to false, true to false, true to true, false to true)
+            val log = StringBuilder()
+            var worked = false
+            for ((ns, nl) in tries) {
+                noSeccomp = ns; noLink = nl
+                val o = probe()
+                if (o.contains("pocketcode-ok")) { worked = true; break }
+                log.append("— без seccomp=$ns, без link2symlink=$nl:\n").append(o.take(700)).append("\n")
+            }
+            if (!worked) {
+                error("proot не запустился на этом телефоне (проверено 4 режима):\n" + log.toString().take(2800))
+            }
+            marker.writeText(flavor)
+        } catch (t: Throwable) {
+            // Неудачная установка возвращает рабочий старый Linux, а не оставляет телефон без него.
             noSeccomp = false; noLink = false
-            error("proot не запустился на этом телефоне (проверено 4 режима):\n" + log.toString().take(2800))
+            rootfs.deleteRecursively()
+            if (hadOld) backup.renameTo(rootfs)
+            oldMarker?.let { marker.writeText(it) }
+            throw t
         }
-        marker.writeText(flavor)
+        backup.deleteRecursively()
         "Готово ($distro)" + (if (noSeccomp) " (без seccomp)" else "") + (if (noLink) " (без link2symlink)" else "")
+        }
     }
 
     private fun probe(): String {
@@ -362,9 +402,18 @@ class LinuxEnv(private val context: Context) {
         else cred.writeText("https://x-access-token:$token@github.com\n")
     }
 
-    fun uninstall() {
-        marker.delete()
-        rootfs.deleteRecursively()
+    /** false — сейчас идёт установка из другой вкладки, удалять нельзя. */
+    fun uninstall(): Boolean {
+        if (!INSTALL_LOCK.tryLock()) return false
+        try {
+            marker.delete()
+            rootfs.deleteRecursively()
+            File(base, "rootfs.staging").deleteRecursively()
+            File(base, "rootfs.old").deleteRecursively()
+            return true
+        } finally {
+            INSTALL_LOCK.unlock()
+        }
     }
 
     /**

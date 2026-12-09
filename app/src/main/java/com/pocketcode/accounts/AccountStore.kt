@@ -15,6 +15,7 @@ object AccountStore {
     private const val PREFS = "pocketcode_accounts"
     private const val ALIAS = "pocketcode_accounts_key"
 
+    @Synchronized
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }

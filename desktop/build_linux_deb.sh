@@ -43,13 +43,17 @@ EOF
 cp features.py pocketcode_desktop.py pocketcode_app.py ide_bridge.py version.py \
    "$PKG/usr/lib/pocketcode-desktop/"
 cp pocketcode-desktop.svg "$PKG/usr/share/icons/hicolor/scalable/apps/"
+# Исходники в рабочей папке могут быть 660: dpkg сохраняет режим, и тогда обычный
+# пользователь не сможет прочитать установленное приложение. Ставим явные права.
+chmod 644 "$PKG"/usr/lib/pocketcode-desktop/*.py \
+          "$PKG/usr/share/icons/hicolor/scalable/apps/pocketcode-desktop.svg"
 cat > "$PKG/usr/bin/pocketcode-desktop" <<'EOF'
 #!/usr/bin/env bash
 export PC_VERSION="__VER__"
 exec python3 /usr/lib/pocketcode-desktop/pocketcode_app.py "$@"
 EOF
 sed -i "s/__VER__/$VER/" "$PKG/usr/bin/pocketcode-desktop"
-chmod +x "$PKG/usr/bin/pocketcode-desktop"
+chmod 755 "$PKG/usr/bin/pocketcode-desktop"
 
 cat > "$PKG/usr/share/applications/pocketcode-desktop.desktop" <<'EOF'
 [Desktop Entry]
@@ -61,6 +65,7 @@ Terminal=false
 Type=Application
 Categories=Development;Utility;
 EOF
+chmod 644 "$PKG/usr/share/applications/pocketcode-desktop.desktop"
 
 mkdir -p "$OUT"
 # --root-owner-group: файлы пакета принадлежат root:root, а не тому, кто собирал.

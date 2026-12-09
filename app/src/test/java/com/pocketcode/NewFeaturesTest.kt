@@ -51,7 +51,8 @@ class SyncCryptoTest {
     @Test
     fun wrongPasswordDoesNotCrash() {
         val enc = com.pocketcode.SyncCrypto.encrypt("secret", "a")
-        assertEquals(enc, com.pocketcode.SyncCrypto.decrypt(enc, "b"))
+        // Неверный пароль: null, а не шифртекст (его нельзя принимать за данные).
+        assertEquals(null, com.pocketcode.SyncCrypto.decrypt(enc, "b"))
     }
 }
 

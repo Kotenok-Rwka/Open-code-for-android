@@ -64,16 +64,21 @@ class HostManager(
         store.rawPut("hostApps", HostLogic.encode(list))
     }
 
-    /** Запускает цикл проверки (раз в 15 секунд), если он ещё не идёт. */
+    /** Запускает цикл проверки (раз в 15 секунд), если он ещё не идёт и есть что проверять. */
     fun ensureStarted() {
         if (ticker?.isActive == true) return
+        if (!hasLiveApps()) return
         ticker = scope.launch {
             while (isActive) {
                 runCatching { tick() }
+                if (!hasLiveApps()) break
                 delay(15_000)
             }
         }
     }
+
+    /** Есть включённые приложения или запущенные вручную: только тогда нужен тикер. */
+    private fun hasLiveApps(): Boolean = apps.any { it.enabled } || rt.values.any { it.manual }
 
     private fun kick() {
         ensureStarted()

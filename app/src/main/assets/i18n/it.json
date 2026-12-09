@@ -3877,5 +3877,18 @@
   "рецепт ": "ricetta",
   "утро": "mattina",
   "(\\\\d+([.,]\\\\d+)?)\\\\s*%\\\\s*от\\\\s*(\\\\d+([.,]\\\\d+)?)": "(\\\\d+([.,]\\\\d+)?)\\\\s*%\\\\s*от\\\\s*(\\\\d+([.,]\\\\d+)?)",
-  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)"
+  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)",
+  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар\\\\w*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл\\\\w*|rub|р)": "(\\d+([.,]\\d+)?)\\s*(доллар\\w*|usd|\\$)\\s*(в|to)\\s*(рубл\\w*|rub|р)",
+  "Связь оборвалась ({0}), докачиваю: попытка {0} из {0}…": "Connessione interrotta ({0}), riprendo il download: tentativo {0} di {0}…",
+  "Файл скачался не полностью, нажми ещё раз": "Il file non è stato scaricato completamente, tocca di nuovo",
+  "OpenCode 2 (основная версия)": "OpenCode 2 (versione principale)",
+  "Если ещё не установлен, нажми «Установить OpenCode 2», ход виден в Терминале. Выключи переключатель, чтобы вернуться на старую версию 1.x: беседы у версий свои.": "Se non è ancora installato, tocca «Installa OpenCode 2»: l'avanzamento si vede nel Terminale. Disattiva l'interruttore per tornare alla vecchia versione 1.x: ogni versione ha le sue conversazioni.",
+  "Установить OpenCode 2": "Installa OpenCode 2",
+  "Go (подписка)": "Go (abbonamento)",
+  "Другие проекты автора выходят в его канале в Telegram. Подписывайся, если интересно.": "Gli altri progetti dell'autore escono sul suo canale Telegram. Iscriviti se ti interessa.",
+  "Канал автора": "Canale dell'autore",
+  "Forma (3D-модели)": "Forma (modelli 3D)",
+  "Делает 3D-модели и чертежи по короткому скрипту. Агент пишет описание, Forma собирает модель и сохраняет в glb, step, stl и другие форматы. Нужна только для 3D-задач.": "Crea modelli 3D e disegni da un breve script. L'agente scrive la descrizione, Forma costruisce il modello e lo salva in glb, step, stl e altri formati. Serve solo per attività 3D.",
+  "Необязательно. Ставится в Linux приложения через npm (пара мегабайт), нужен Node 18 или новее: встроенного хватает. Если не запустилась, нажми «Проверить» и пришли ответ в группу.": "Opzionale. Si installa nel Linux dell'app via npm (un paio di megabyte), serve Node 18 o più recente: quello integrato basta. Se non si è avviata, tocca «Verifica» e manda la risposta al gruppo.",
+  "Здесь же лежат необязательные программы для особых задач, например Forma для 3D-моделей.": "Qui ci sono anche programmi opzionali per attività speciali, ad esempio Forma per i modelli 3D."
 }

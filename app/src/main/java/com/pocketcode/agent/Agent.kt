@@ -223,6 +223,8 @@ class Agent(
         var changedFiles = false
         var verified = false
         var nudges = 0
+        // Сколько раз подряд модель оборвала ответ по лимиту токенов.
+        var lengthRetries = 0
         val editedPaths = mutableListOf<String>()
         // Сколько раз один и тот же вызов (инструмент + аргументы) падал в этом запуске.
         val failedCalls = HashMap<String, Int>()
@@ -297,8 +299,26 @@ class Agent(
             if (response.inputTokens + response.outputTokens > 0) {
                 send(AgentEvent.Usage(response.inputTokens, response.outputTokens, response.cachedTokens, usedFallback))
             }
-            history += Message("assistant", response.blocks)
             send(AgentEvent.TextEnd)
+            // Ответ оборван по лимиту токенов: вызовы инструментов в нём могут быть недописаны,
+            // исполнять их нельзя (write_file запишет половину файла). Просим продолжить коротким шагом.
+            if (response.stopReason == "length" || response.stopReason == "max_tokens") {
+                response.blocks.filterIsInstance<Block.Text>().joinToString("\n") { it.text }
+                    .takeIf { it.isNotBlank() }?.let { history += Message("assistant", listOf(Block.Text(it))) }
+                lengthRetries++
+                if (lengthRetries > 2) {
+                    send(AgentEvent.Error("Модель несколько раз обрывает ответ по лимиту токенов. Увеличь «Максимум токенов ответа» в настройках или разбей задачу на части."))
+                    break
+                }
+                send(AgentEvent.Notice("Ответ оборван по лимиту токенов: прошу продолжить коротким шагом."))
+                history += Message("user", listOf(Block.Text(
+                    "Твой прошлый ответ оборвался по лимиту токенов, поэтому он не принят. Продолжи с того места, " +
+                        "но короче: сделай один небольшой шаг (один вызов инструмента или короткий ответ).",
+                )))
+                continue
+            }
+            lengthRetries = 0
+            history += Message("assistant", response.blocks)
 
             val calls = response.blocks.filterIsInstance<Block.ToolUse>()
             if (calls.isEmpty()) {
@@ -389,9 +409,9 @@ class Agent(
                     try {
                         hooks.before(tool, call.input)
                         output = withContext(Dispatchers.IO) { tool.run(call.input) }
-                        // Секреты из вывода команд не должны попадать в историю и на провайдера
-                        output = Secrets.mask(output)
                         hooks.after(tool, call.input, output, false)?.let { output += it }
+                        // Секреты из вывода команд (и добавок хуков) не должны попадать в историю и на провайдера
+                        output = Secrets.mask(output)
                         (tool as? com.pocketcode.tools.ImageProducer)?.takeImages()?.let { toolImages += it }
                         if (call.name in CHANGE_TOOLS) {
                             changedFiles = true; verified = false

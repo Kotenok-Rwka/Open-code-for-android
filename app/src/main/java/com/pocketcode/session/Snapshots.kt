@@ -25,6 +25,17 @@ class SnapshotStore(private val dir: File) {
 
     private fun skipped(rel: String) = rel.split('/').any { it in SKIP }
 
+    /** Удаляет файл/папку, не заходя в симлинки: сам симлинк удаляется, его цель — нет. */
+    private fun deleteWithoutFollowing(f: File) {
+        val path = f.toPath()
+        if (java.nio.file.Files.isSymbolicLink(path)) {
+            java.nio.file.Files.deleteIfExists(path)
+            return
+        }
+        if (f.isDirectory) f.listFiles()?.forEach { deleteWithoutFollowing(it) }
+        f.delete()
+    }
+
     private fun regularFiles(root: File): List<File>? {
         val out = ArrayList<File>()
         var total = 0L
@@ -118,8 +129,9 @@ class SnapshotStore(private val dir: File) {
         require(zip.exists()) { "Снимок не найден" }
         create(project, root, "Перед откатом")
         val rootPath = root.canonicalFile.toPath()
-        // 1. Убираем всё, что есть сейчас (кроме пропускаемых папок)
-        root.listFiles()?.forEach { top -> if (top.name !in SKIP) top.deleteRecursively() }
+        // 1. Убираем всё, что есть сейчас (кроме пропускаемых папок).
+        // deleteRecursively пошёл бы внутрь симлинка и мог удалить данные вне проекта.
+        root.listFiles()?.forEach { top -> if (top.name !in SKIP) deleteWithoutFollowing(top) }
         // 2. Распаковываем снимок
         var restored = 0
         ZipInputStream(zip.inputStream().buffered()).use { zin ->

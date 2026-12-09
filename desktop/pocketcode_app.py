@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import traceback
+import webbrowser
 from pathlib import Path
 
 try:
@@ -60,16 +61,17 @@ ACCENT_NAMES = {
 NAV = [
     ("Чат", [("chat", "Чат"), ("history", "История")]),
     ("Проект", [("files", "Файлы"), ("changes", "Правки и откат"), ("git", "Git"),
-                ("terminal", "Терминал"), ("projects", "Проекты")]),
+                ("terminal", "Терминал"), ("browser", "Браузер"), ("artifacts", "Артефакты"),
+                ("projects", "Проекты")]),
     ("Агент", [("models", "Модели и ключи"), ("local", "Локальные модели"),
-               ("skills", "Навыки"), ("github", "Плагины с GitHub"),
+               ("skills", "Навыки"), ("hooks", "Хуки"), ("github", "Плагины с GitHub"),
                ("compare", "Сравнение моделей"), ("queue", "Очередь")]),
     ("Ещё", [("save", "Экономия"), ("usage", "Расход"), ("look", "Оформление"),
              ("tools", "Инструменты"), ("sync", "Синхронизация"), ("backup", "Резервная копия"),
              ("diag", "Диагностика"), ("about", "О программе")]),
 ]
 
-RUN_MODE = {"Агент": "agent", "Только ответ": "ask"}
+RUN_MODE = {"Агент": "agent", "Только ответ": "ask", "План": "plan"}
 
 
 class App:
@@ -95,6 +97,10 @@ class App:
         self.catalog = list(core.LOCAL_CATALOG)
         self._steps_sig = ""
         self._chat_mtime = 0
+        self._last_preview = None
+        self._last_preview_url = ""
+        self.pending_image = None
+        self.artifact_items = []
         self._last_flush = 0.0
         self._last_sync_note = ""
         self.apply_style()
@@ -354,6 +360,7 @@ class App:
         row.pack(fill="x", padx=8, pady=8)
         self.btn(row, "+ Чат", self.new_chat, small=True)
         self.btn(row, "Имя", self.rename_chat, small=True)
+        self.btn(row, "Форк", self.fork_chat, small=True)
         self.btn(row, "Удалить", self.delete_chat, small=True)
 
         right = tk.Frame(body, bg=BG)
@@ -393,6 +400,10 @@ class App:
         self.stop_btn = self.btn(actions, "Стоп", self.stop)
         self.stop_btn.configure(state="disabled")
         self.btn(actions, "Очистить чат", self.clear_chat)
+        self.btn(actions, "Картинка", self.pick_image, small=True)
+        self.attach_label = self.label(actions, "", 8, MUTED)
+        self.attach_label.pack(side="left", padx=(2, 8))
+        self.btn(actions, "Только код", self.toggle_focus, small=True)
         self.btn(actions, "Проверить обновления с устройств", self.reload_from_devices, small=True)
         self.label(actions, "Ctrl+Enter — отправить", 8, MUTED).pack(side="right")
         self.composer.bind("<Control-Return>", lambda e: (self.send(), "break")[1])
@@ -434,6 +445,11 @@ class App:
             self.sessions_lb.selection_set(active_index)
             self.sessions_lb.see(active_index)
 
+    def clear_attachment(self):
+        self.pending_image = None
+        if hasattr(self, "attach_label"):
+            self.attach_label.configure(text="")
+
     def pick_session(self):
         if not hasattr(self, "sessions_lb"):
             return
@@ -451,12 +467,14 @@ class App:
         core.save_json(core.SESSIONS, sessions)
         self.session_id = sid
         self.project = core.session_project(sid)
+        self.clear_attachment()
         self.render_chat()
         self.update_chat_header()
 
     def new_chat(self):
         item = core.new_session("Новый чат", self.project or "desktop")
         self.session_id = item["id"]
+        self.clear_attachment()
         self.reload_chat()
         self.set_status("Создан чат: " + item["title"])
 
@@ -475,10 +493,24 @@ class App:
         core.save_json(core.SESSIONS, sessions)
         self.reload_chat()
 
+    def fork_chat(self):
+        try:
+            item = core.fork_session(self.session_id)
+        except ValueError as e:
+            messagebox.showwarning("PocketCode", core.mask(e))
+            return
+        self.session_id = item["id"]
+        self.project = core.session_project(self.session_id)
+        self.clear_attachment()
+        self.update_chat_header()
+        self.reload_chat()
+        self.set_status("Создана ветка чата: " + str(item.get("title") or ""))
+
     def delete_chat(self):
         if not messagebox.askyesno("Удалить чат", "История этого чата будет удалена. Продолжить?"):
             return
         core.delete_session(self.session_id)
+        self.clear_attachment()
         self.reload_chat()
         self.set_status("Чат удалён")
 
@@ -508,7 +540,10 @@ class App:
             tk.Label(self.chat_inner, text=hint, bg=BG, fg=MUTED, font=(FONT, 10),
                      wraplength=620, justify="left").pack(anchor="w", padx=14, pady=24)
         for m in messages[-300:]:
-            self.bubble(str(m.get("role") or "assistant"), str(m.get("text") or ""))
+            text = str(m.get("text") or "")
+            if m.get("image"):
+                text += "\n[картинка: %s]" % m.get("image")
+            self.bubble(str(m.get("role") or "assistant"), text)
         self.chat_inner.update_idletasks()
         self.chat_canvas.configure(scrollregion=self.chat_canvas.bbox("all"))
         self.chat_canvas.yview_moveto(1.0)
@@ -534,19 +569,23 @@ class App:
 
     def send(self):
         text = self.get_text(self.composer)
-        if not text:
+        image = self.pending_image
+        if not text and not image:
             return
         if self.job:
             self.set_status("Дождись завершения текущей задачи или нажми «Стоп»")
             return
         mode = RUN_MODE.get(self.mode_var.get(), "agent")
+        text = text or "(см. изображение)"
         try:
-            job = core.start_run(self.session_id, text, mode)
+            job = core.start_run(self.session_id, text, mode, image=image)
         except ValueError as e:
             messagebox.showwarning("PocketCode", core.mask(e))
             return
         self.job = job
         self.composer.delete("1.0", "end")
+        self.pending_image = None
+        self.attach_label.configure(text="")
         self.set_text(self.steps_box, "")
         self._steps_sig = ""
         self.steps_hint.configure(text="выполняется…")
@@ -555,6 +594,26 @@ class App:
         self.set_status("Агент работает…")
         self.render_chat()
         self.root.after(300, self.poll_run)
+
+    def pick_image(self):
+        path = filedialog.askopenfilename(
+            title="Прикрепить картинку",
+            filetypes=[("Картинки", "*.png *.jpg *.jpeg *.webp *.gif"), ("Все файлы", "*.*")])
+        if not path:
+            return
+        p = Path(path)
+        if p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+            messagebox.showwarning("PocketCode", "Можно прикрепить только картинку: png, jpg, webp или gif.")
+            return
+        try:
+            size = p.stat().st_size
+        except OSError:
+            size = 0
+        if size > core.MAX_IMAGE:
+            messagebox.showwarning("PocketCode", "Картинка больше %d МБ." % (core.MAX_IMAGE // 1_000_000))
+            return
+        self.pending_image = path
+        self.attach_label.configure(text="приложено: " + p.name)
 
     def stop(self):
         if not self.job:
@@ -574,22 +633,66 @@ class App:
             self.job = None
             self.send_btn.configure(state="normal")
             self.stop_btn.configure(state="disabled")
+            if getattr(self, "focus_win", None) is not None:
+                self.close_focus()
             self.reload_chat()
             return
         self.render_steps(state.get("events") or [])
         plan = state.get("plan") or []
         if plan:
             self.steps_hint.configure(text="план: %d задач" % len(plan))
+        if getattr(self, "focus_win", None) is not None:
+            self._focus_text = self._focus_line(state)
+            if state.get("status") != "running":
+                self.close_focus()
+        prev = state.get("preview")
+        if prev and prev.get("ts") != self._last_preview:
+            self._last_preview = prev.get("ts")
+            self._last_preview_url = str(prev.get("url") or "")
+            if hasattr(self, "browser_url"):
+                self.browser_url.delete(0, "end")
+                self.browser_url.insert(0, self._last_preview_url)
+                view = getattr(self, "browser_view", None)
+                if view is not None and self._last_preview_url:
+                    try:
+                        view.load_url(self._last_preview_url)
+                    except Exception:
+                        pass
+            self.set_status("Превью: " + self._last_preview_url)
         pending = state.get("pending")
         if pending and pending.get("id") != self.approved_id:
+            # Вопрос/подтверждение нельзя показать поверх скрытого окна — выходим из «только код».
+            if getattr(self, "focus_win", None) is not None:
+                self.close_focus()
             self.approved_id = pending.get("id")
-            ok = messagebox.askyesno(
-                "Опасная команда",
-                "Агент хочет выполнить:\n\n%s\n\nРазрешить?" % str(pending.get("command") or "")[:800])
             run = core.RUNS.get(self.job)
-            if run:
-                run["approve_result"] = bool(ok)
-                run["approve"].set()
+            kind = pending.get("kind") or "approve"
+            if kind == "question":
+                q = str(pending.get("question") or "")
+                opts = pending.get("options") or []
+                if opts:
+                    q += "\n\nВарианты: " + ", ".join(str(o) for o in opts)
+                ans = simpledialog.askstring("Вопрос агента", q)
+                if run:
+                    run["answer"] = ans if ans is not None else ""
+                    run["approve_result"] = ans is not None
+                    run["approve"].set()
+            elif kind == "plan":
+                text = str(pending.get("plan") or "")
+                tasks = pending.get("tasks") or []
+                if tasks:
+                    text += "\n\n" + "\n".join("• " + str(t) for t in tasks)
+                ok = messagebox.askyesno("План от агента", text[:4000] + "\n\nВыполнять план?")
+                if run:
+                    run["approve_result"] = bool(ok)
+                    run["approve"].set()
+            else:
+                ok = messagebox.askyesno(
+                    "Опасная команда",
+                    "Агент хочет выполнить:\n\n%s\n\nРазрешить?" % str(pending.get("command") or "")[:800])
+                if run:
+                    run["approve_result"] = bool(ok)
+                    run["approve"].set()
         if state.get("status") != "running":
             self.job = None
             self.approved_id = None
@@ -604,6 +707,84 @@ class App:
             self.reload_chat()
             return
         self.root.after(400, self.poll_run)
+
+    # ---------- «только код»: весь интерфейс убран, остаётся бегущая строка ----------
+
+    def toggle_focus(self):
+        if getattr(self, "focus_win", None) is not None:
+            self.close_focus()
+        else:
+            self.open_focus()
+
+    def open_focus(self):
+        self.focus_win = tk.Toplevel(self.root)
+        self.focus_win.overrideredirect(True)
+        self.focus_win.attributes("-topmost", True)
+        self.focus_win.configure(bg="#05080f")
+        self.focus_win.geometry("%dx46+0+0" % self.root.winfo_screenwidth())
+        bar = tk.Frame(self.focus_win, bg="#05080f")
+        bar.pack(fill="both", expand=True)
+        self.focus_label = tk.Label(bar, text="$ …", font=(MONO, 11), fg="#7CF7D4",
+                                    bg="#05080f", anchor="w")
+        self.focus_label.pack(side="left", fill="both", expand=True, padx=12)
+        tk.Button(bar, text="✕", command=self.close_focus, font=(FONT, 10), bg="#05080f", fg=MUTED,
+                  relief="flat", bd=0, activebackground=CARD, activeforeground=TEXT,
+                  cursor="hand2").pack(side="right", padx=(0, 10))
+        tk.Button(bar, text="■", command=self.stop, font=(FONT, 10), bg="#05080f", fg="#ff6b6b",
+                  relief="flat", bd=0, activebackground=CARD, activeforeground="#ff6b6b",
+                  cursor="hand2").pack(side="right", padx=(0, 6))
+        self.root.withdraw()
+        self._focus_text = ""
+        self._focus_off = 0
+        self._focus_after = None
+        self._focus_tick()
+
+    def close_focus(self):
+        after = getattr(self, "_focus_after", None)
+        if after:
+            try:
+                self.root.after_cancel(after)
+            except Exception:
+                pass
+        self._focus_after = None
+        win = getattr(self, "focus_win", None)
+        self.focus_win = None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        try:
+            self.root.deiconify()
+        except Exception:
+            pass
+
+    def _focus_line(self, state):
+        for e in reversed(state.get("events") or []):
+            t = str(e.get("text") or e.get("command") or e.get("args") or "").strip()
+            if t:
+                if e.get("kind") == "tool_start" and e.get("name"):
+                    return ("%s %s" % (e.get("name"), t)).splitlines()[-1][:300]
+                return t.splitlines()[-1][:300]
+        return ""
+
+    def _focus_tick(self):
+        if getattr(self, "focus_win", None) is None:
+            return
+        text = "$ " + (getattr(self, "_focus_text", "") or "…")
+        width = max(40, int(self.root.winfo_screenwidth() / 9))
+        if len(text) > width:
+            loop = text + "   •   "
+            off = self._focus_off % len(loop)
+            shown = (loop + loop)[off:off + width]
+            self._focus_off = off + 1
+        else:
+            shown = text
+        try:
+            self.focus_label.configure(text=shown)
+        except tk.TclError:
+            return
+        self._focus_after = self.root.after(160, self._focus_tick)
 
     def render_steps(self, events):
         lines = []
@@ -1549,6 +1730,179 @@ class App:
 
         self.run_bg(work, done)
         self.set_status("Спрашиваю модели…")
+
+    # ---------- артефакты ----------
+
+    def build_artifacts(self, page):
+        top = tk.Frame(page, bg=BG)
+        top.pack(fill="x")
+        self.artifacts_info = self.label(top, "", 9, MUTED)
+        self.artifacts_info.pack(side="left")
+        self.btn(top, "Обновить", self.reload_artifacts)
+        self.btn(top, "Открыть", self.artifact_open, primary=True)
+        self.btn(top, "Путь", self.artifact_path)
+        wrap, self.artifacts_lb = self.listbox(page, height=16)
+        wrap.pack(fill="both", expand=True, pady=(8, 0))
+        self.reloads["artifacts"] = self.reload_artifacts
+
+    def reload_artifacts(self):
+        self.artifact_items = []
+        root = core.project_root(self.project)
+        if root is not None:
+            base = root / ".pocketcode"
+            if base.is_dir():
+                self.artifact_items = sorted(p for p in base.rglob("*") if p.is_file())
+        self.artifacts_lb.delete(0, "end")
+        shown = []
+        for p in self.artifact_items:
+            try:
+                rel = p.relative_to(root).as_posix()
+                size = max(1, p.stat().st_size // 1024)
+            except (OSError, ValueError):
+                continue
+            self.artifacts_lb.insert("end", "  %s  (%d КБ)" % (rel, size))
+            shown.append(p)
+        # Индексы списка должны совпадать: файл мог исчезнуть между rglob и stat.
+        self.artifact_items = shown
+        self.artifacts_info.configure(
+            text="Файлы в .pocketcode проекта: вложения, скриншоты и всё, что сохранил агент (%d)." % len(self.artifact_items))
+
+    def artifact_open(self):
+        sel = self.artifacts_lb.curselection()
+        if not sel:
+            return
+        path = self.artifact_items[sel[0]]
+        webbrowser.open(path.resolve().as_uri())
+        self.set_status("Открыто: " + path.name)
+
+    def artifact_path(self):
+        sel = self.artifacts_lb.curselection()
+        if not sel:
+            return
+        path = self.artifact_items[sel[0]]
+        self.root.clipboard_clear()
+        self.root.clipboard_append(str(path))
+        self.set_status("Путь скопирован: " + str(path))
+
+    # ---------- хуки ----------
+
+    def build_hooks(self, page):
+        self.label(page, "Хуки: shell-команды до и после вызова инструмента агентом.", 10, TEXT, "bold").pack(anchor="w")
+        self.label(page, "Переменные: PC_TOOL, PC_ARGS, PC_PROJECT, PC_SESSION, PC_RESULT (для «после»). "
+                          "Команда выполняется в папке проекта, таймаут 30 с. Это обычный shell: ставь только свой код.",
+                   9, MUTED, wrap=900).pack(anchor="w", pady=(2, 10))
+        self.label(page, "Перед инструментом (before_tool)", 9, MUTED).pack(anchor="w")
+        r1 = tk.Frame(page, bg=BG)
+        r1.pack(fill="x")
+        self.hook_before = self.field(r1, "", 80)
+        self.label(page, "После инструмента (after_tool)", 9, MUTED).pack(anchor="w", pady=(8, 0))
+        r2 = tk.Frame(page, bg=BG)
+        r2.pack(fill="x")
+        self.hook_after = self.field(r2, "", 80)
+        row = tk.Frame(page, bg=BG)
+        row.pack(fill="x", pady=(10, 0))
+        self.btn(row, "Сохранить", self.save_hooks, primary=True)
+        self.btn(row, "Очистить", self.clear_hooks)
+        self.hooks_info = self.label(page, "", 9, MUTED, wrap=900)
+        self.hooks_info.pack(anchor="w", pady=(6, 0))
+        self.reloads["hooks"] = self.reload_hooks
+
+    def reload_hooks(self):
+        cfg = core.hooks_config()
+        for entry, val in ((self.hook_before, cfg.get("before_tool", "")),
+                           (self.hook_after, cfg.get("after_tool", ""))):
+            entry.delete(0, "end")
+            entry.insert(0, str(val or ""))
+        self.hooks_info.configure(text="")
+
+    def save_hooks(self):
+        core.save_json(core.HOOKS, {"before_tool": self.hook_before.get().strip(),
+                                    "after_tool": self.hook_after.get().strip()})
+        self.hooks_info.configure(text="Сохранено. Хуки выполняются при следующих вызовах инструментов.")
+        self.set_status("Хуки сохранены")
+
+    def clear_hooks(self):
+        core.save_json(core.HOOKS, {})
+        self.reload_hooks()
+        self.hooks_info.configure(text="Хуки выключены.")
+
+    # ---------- браузер ----------
+
+    def build_browser(self, page):
+        top = tk.Frame(page, bg=BG)
+        top.pack(fill="x")
+        self.browser_url = self.field(top, self._last_preview_url or "http://127.0.0.1:8000/", 52)
+        self.btn(top, "Открыть", self.browser_open, primary=True)
+        self.btn(top, "Проверить", self.browser_check)
+        self.btn(top, "Системный браузер", self.browser_external)
+        self.browser_info = self.label(page, "Проверка покажет статус, заголовок и текст страницы.", 9, MUTED, wrap=900)
+        self.browser_info.pack(fill="x", pady=(6, 4))
+        self.browser_view = None
+        try:
+            from tkinterweb import HtmlFrame  # необязательная зависимость
+            self.browser_view = HtmlFrame(page, messages_enabled=False)
+            self.browser_view.pack(fill="both", expand=True)
+        except Exception:
+            wrap, self.browser_out = self.tbox(page, height=16)
+            wrap.pack(fill="both", expand=True, pady=(4, 0))
+            self.set_text(self.browser_out, "Встроенный просмотр недоступен: установи tkinterweb (pip install tkinterweb), "
+                                             "или страница откроется в системном браузере.")
+        if self._last_preview_url and self.browser_view is not None:
+            try:
+                self.browser_view.load_url(self._last_preview_url)
+            except Exception:
+                pass
+        self.reloads["browser"] = lambda: None
+
+    def browser_url_value(self):
+        url = self.browser_url.get().strip()
+        if url and not url.startswith(("http://", "https://")):
+            url = "http://" + url
+            self.browser_url.delete(0, "end")
+            self.browser_url.insert(0, url)
+        return url
+
+    def browser_open(self):
+        url = self.browser_url_value()
+        if not url:
+            return
+        if self.browser_view is not None:
+            try:
+                self.browser_view.load_url(url)
+                self.browser_info.configure(text="Открыто: " + url)
+                return
+            except Exception as e:  # noqa: BLE001
+                self.browser_info.configure(text="Не открылось во встроенном виде: " + core.mask(e))
+        self.browser_check()
+        self.browser_external()
+
+    def browser_external(self):
+        url = self.browser_url_value()
+        if url:
+            webbrowser.open(url)
+
+    def browser_check(self):
+        url = self.browser_url_value()
+        if not url:
+            return
+        self.browser_info.configure(text="Проверяю " + url + "…")
+
+        def done(res):
+            lines = []
+            if res.get("ok"):
+                lines.append("HTTP %s %s" % (res.get("status"), res.get("type") or ""))
+                if res.get("title"):
+                    lines.append("Заголовок: " + str(res["title"]))
+                lines.append("Размер: %d байт" % res.get("bytes", 0))
+                if res.get("text"):
+                    lines += ["", str(res["text"])[:1500]]
+            else:
+                lines.append(str(res.get("error") or "Не открылось"))
+            self.browser_info.configure(text="Проверка: " + url)
+            if getattr(self, "browser_out", None) is not None:
+                self.set_text(self.browser_out, "\n".join(lines))
+
+        self.run_bg(lambda: core.preview_check(url), done)
 
     # ---------- очередь ----------
 

@@ -24,15 +24,20 @@ object SyncCrypto {
         return "PCENC1:" + b64(iv) + ":" + b64(enc)
     }
 
-    /** Неверный пароль или повреждённые данные не роняют вызывающий код: возвращаем исходный текст. */
-    fun decrypt(payload: String, password: String): String {
-        if (!isEncrypted(payload) || password.isBlank()) return payload
+    /**
+     * Незашифрованный текст возвращаем как есть. При неверном пароле или повреждённых данных
+     * возвращаем null, а не шифртекст: иначе вызывающий код примет его за данные
+     * (ПК-версия pcenc_decrypt ведёт себя так же).
+     */
+    fun decrypt(payload: String, password: String): String? {
+        if (!isEncrypted(payload)) return payload
+        if (password.isBlank()) return null
         return runCatching {
             val parts = payload.removePrefix("PCENC1:").split(":", limit = 2)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(password), GCMParameterSpec(128, unb64(parts[0])))
             String(cipher.doFinal(unb64(parts[1])), Charsets.UTF_8)
-        }.getOrDefault(payload)
+        }.getOrNull()
     }
 
     private fun b64(b: ByteArray) = java.util.Base64.getEncoder().encodeToString(b)

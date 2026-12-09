@@ -61,6 +61,8 @@ fun RichBlock(lang: String, code: String) {
             }
         },
         update = { it.loadDataWithBaseURL(null, html, "text/html", "utf-8", null) },
+        // Без destroy() каждый блок кода с Mermaid/LaTeX оставляет живой WebView и его память.
+        onRelease = { it.destroy() },
         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
     )
 }

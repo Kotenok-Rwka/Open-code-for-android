@@ -29,28 +29,65 @@ class ApprovalOverlay : Service() {
         const val EXTRA_ALLOW = "allow"
         const val EXTRA_DENY = "deny"
         const val EXTRA_TOOL = "tool"
+        const val EXTRA_ID = "approval_id"
         @Volatile var active = false
             private set
+        @Volatile private var activeId = 0L
+
+        private data class Pending(
+            val id: Long,
+            val tool: String,
+            val title: String,
+            val description: String,
+            val onAllow: () -> Unit,
+            val onDeny: () -> Unit,
+        )
+
+        // Несколько вкладок могут ждать подтверждения одновременно: одно окно на всех теряло бы остальные.
+        private val lock = Any()
+        private val queue = ArrayDeque<Pending>()
+        private var current: Pending? = null
+        private var nextId = 0L
 
         fun show(ctx: Context, tool: String, title: String, description: String, onAllow: () -> Unit, onDeny: () -> Unit): Boolean {
             if (!Settings.canDrawOverlays(ctx)) return false
-            callbacks = onAllow to onDeny
-            val i = Intent(ctx, ApprovalOverlay::class.java).apply {
-                action = ACTION_SHOW
-                putExtra(EXTRA_TITLE, title)
-                putExtra(EXTRA_DESCRIPTION, description.take(600))
-                putExtra(EXTRA_TOOL, tool)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val start = synchronized(lock) {
+                queue.addLast(Pending(++nextId, tool, title, description, onAllow, onDeny))
+                current == null
             }
-            ctx.startForegroundService(i)
-            active = true
+            if (start) showNext(ctx)
             return true
         }
 
+        /** Показывает следующее подтверждение из очереди, если оно есть. */
+        private fun showNext(ctx: Context) {
+            val p = synchronized(lock) {
+                queue.removeFirstOrNull()?.also {
+                    current = it
+                    activeId = it.id
+                    active = true
+                }
+            } ?: return
+            val i = Intent(ctx, ApprovalOverlay::class.java).apply {
+                action = ACTION_SHOW
+                putExtra(EXTRA_ID, p.id)
+                putExtra(EXTRA_TITLE, p.title)
+                putExtra(EXTRA_DESCRIPTION, p.description.take(600))
+                putExtra(EXTRA_TOOL, p.tool)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startForegroundService(i)
+        }
+
         fun hide(ctx: Context) {
-            callbacks = null
-            active = false
-            runCatching { ctx.stopService(Intent(ctx, ApprovalOverlay::class.java)) }
+            val next = synchronized(lock) {
+                current = null
+                activeId = 0L
+                active = false
+                queue.isNotEmpty()
+            }
+            if (next) showNext(ctx)
+            else runCatching { ctx.stopService(Intent(ctx, ApprovalOverlay::class.java)) }
         }
 
         /** Инструменты, разрешённые на текущую сессию (в памяти процесса). */
@@ -60,13 +97,19 @@ class ApprovalOverlay : Service() {
         fun allowSession(tool: String) { sessionAllowed.add(tool) }
         fun clearSession() { sessionAllowed.clear() }
 
-        private var callbacks: Pair<() -> Unit, () -> Unit>? = null
         fun resolve(allow: Boolean) {
-            val cb = callbacks ?: return
-            callbacks = null
-            active = false
-            if (allow) cb.first() else cb.second()
+            val p = synchronized(lock) {
+                current.also {
+                    current = null
+                    activeId = 0L
+                    active = false
+                }
+            } ?: return
+            if (allow) p.onAllow() else p.onDeny()
         }
+
+        /** Таймер относится к конкретному окну: старое не должно закрыть новое подтверждение. */
+        fun isCurrent(id: Long): Boolean = synchronized(lock) { id != 0L && activeId == id }
     }
 
     private var root: View? = null
@@ -78,6 +121,7 @@ class ApprovalOverlay : Service() {
         if (intent?.action == ACTION_HIDE) { removeOverlay(); stopSelf(); return START_NOT_STICKY }
         if (intent?.action != ACTION_SHOW) return START_NOT_STICKY
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
+        val id = intent.getLongExtra(EXTRA_ID, 0L)
         removeOverlay()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val ctx = this
@@ -97,9 +141,10 @@ class ApprovalOverlay : Service() {
         val deny = Button(ctx).apply { text = "Отклонить"; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
         val allow = Button(ctx).apply { text = "Разрешить"; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
         val always = Button(ctx).apply { text = "На сессию"; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
-        deny.setOnClickListener { resolve(false); removeOverlay(); stopSelf() }
-        allow.setOnClickListener { resolve(true); removeOverlay(); stopSelf() }
-        always.setOnClickListener { if (tool.isNotBlank()) allowSession(tool); resolve(true); removeOverlay(); stopSelf() }
+        // Сначала снимаем окно, потом resolve: hide() из ожидающего кода может сразу показать следующее.
+        deny.setOnClickListener { removeOverlay(); resolve(false) }
+        allow.setOnClickListener { removeOverlay(); resolve(true) }
+        always.setOnClickListener { if (tool.isNotBlank()) allowSession(tool); removeOverlay(); resolve(true) }
         row.addView(deny); row.addView(allow); row.addView(always)
         layout.addView(title); layout.addView(desc); layout.addView(row)
         val params = WindowManager.LayoutParams(
@@ -109,19 +154,29 @@ class ApprovalOverlay : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 80 }
+        var downX = 0f; var downY = 0f
+        var startX = 0; var startY = 0
         layout.setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { params.x += 0; true }
-                MotionEvent.ACTION_MOVE -> { wm.updateViewLayout(v, params); true }
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = startX + (e.rawX - downX).toInt()
+                    params.y = startY + (e.rawY - downY).toInt()
+                    wm.updateViewLayout(v, params)
+                    true
+                }
                 else -> false
             }
         }
         runCatching { wm.addView(layout, params); root = layout }
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (ApprovalOverlay.active) {
-                resolve(false)
+            // Очередь могла уйти вперёд: закрываем только своё окно.
+            if (ApprovalOverlay.isCurrent(id)) {
                 removeOverlay()
-                stopSelf()
+                resolve(false)
             }
         }, 60_000L)
         return START_NOT_STICKY

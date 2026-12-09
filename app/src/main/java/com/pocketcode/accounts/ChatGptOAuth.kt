@@ -1,13 +1,13 @@
 package com.pocketcode.accounts
 
 import android.content.Context
+import com.pocketcode.Net
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -26,7 +26,7 @@ object ChatGptOAuth {
 
     suspend fun models(ctx: Context): List<String> = withContext(Dispatchers.IO) {
         val token = AccountStore.token(ctx, AccountKind.CHATGPT) ?: return@withContext emptyList()
-        val client = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()
+        val client = Net.client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
         val req = Request.Builder().url("https://api.openai.com/v1/models").header("Authorization", "Bearer $token").build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@use emptyList<String>()

@@ -31,6 +31,8 @@ class AnthropicClient(
         var id: String = ""
         var name: String = ""
         val json = StringBuilder()
+        val signature = StringBuilder()
+        var redacted: String = ""
     }
 
     override suspend fun complete(
@@ -96,6 +98,18 @@ class AnthropicClient(
                                             put("content", b.content)
                                             if (b.isError) put("is_error", true)
                                         }
+                                        is Block.Thinking -> {
+                                            // Возвращаем размышление как пришло: без него Anthropic отвергает
+                                            // историю с tool_result, когда extended thinking включён.
+                                            if (b.redacted != null) {
+                                                put("type", "redacted_thinking")
+                                                put("data", b.redacted)
+                                            } else {
+                                                put("type", "thinking")
+                                                put("thinking", b.thinking)
+                                                put("signature", b.signature)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -142,6 +156,9 @@ class AnthropicClient(
                         a.text.append(initial)
                         onTextDelta(initial)
                     }
+                    // thinking приходит дельтами, redacted_thinking — готовым блоком с data
+                    if (a.type == "thinking") a.text.append(block["thinking"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    if (a.type == "redacted_thinking") a.redacted = block["data"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     acc[index] = a
                 }
                 "content_block_delta" -> {
@@ -158,6 +175,10 @@ class AnthropicClient(
                         }
                         "input_json_delta" ->
                             a.json.append(delta["partial_json"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                        "thinking_delta" ->
+                            a.text.append(delta["thinking"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                        "signature_delta" ->
+                            a.signature.append(delta["signature"]?.jsonPrimitive?.contentOrNull.orEmpty())
                     }
                 }
                 "message_start" -> {
@@ -192,6 +213,9 @@ class AnthropicClient(
                     }
                     blocks += Block.ToolUse(a.id, a.name, input)
                 }
+                "thinking" ->
+                    if (a.text.isNotEmpty() || a.signature.isNotEmpty()) blocks += Block.Thinking(a.text.toString(), a.signature.toString())
+                "redacted_thinking" -> blocks += Block.Thinking(redacted = a.redacted)
             }
         }
         return LlmResponse(blocks, stopReason, inTok, outTok, cacheTok, served)

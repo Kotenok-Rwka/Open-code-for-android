@@ -17,7 +17,8 @@ class ApplyPatchTool(private val ws: Workspace, private val undo: UndoJournal? =
         Prop("new", "string", "Новый текст фрагмента"),
     )
 
-    override fun needsApproval(input: JsonObject) = false
+    // Как write_file/edit_file: правка файла должна быть видна пользователю до записи.
+    override fun needsApproval(input: JsonObject) = true
     override fun describe(input: JsonObject) = "правка ${input.str("path") ?: "файла"} (apply_patch)"
 
     override suspend fun run(input: JsonObject): String {

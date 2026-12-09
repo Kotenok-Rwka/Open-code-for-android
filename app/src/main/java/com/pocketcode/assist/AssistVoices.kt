@@ -84,7 +84,7 @@ object AssistVoices {
         onRetry: (Int, String) -> Unit = { _, _ -> },
         onProgress: (Long, Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
-        val dir = File(ctx.cacheDir, "updates")
+        val dir = File(ctx.cacheDir, "updates/voice")
         val target = File(dir, fileName(v, abi))
         val expected = expectedBytes(v, abi)
         ResumableDownload.prepareDir(dir, target)

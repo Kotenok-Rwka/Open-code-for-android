@@ -3877,5 +3877,18 @@
   "рецепт ": "tarif",
   "утро": "sabah",
   "(\\\\d+([.,]\\\\d+)?)\\\\s*%\\\\s*от\\\\s*(\\\\d+([.,]\\\\d+)?)": "(\\\\d+([.,]\\\\d+)?)\\\\s*%\\\\s*от\\\\s*(\\\\d+([.,]\\\\d+)?)",
-  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)"
+  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)",
+  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар\\\\w*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл\\\\w*|rub|р)": "(\\d+([.,]\\d+)?)\\s*(доллар\\w*|usd|\\$)\\s*(в|to)\\s*(рубл\\w*|rub|р)",
+  "Связь оборвалась ({0}), докачиваю: попытка {0} из {0}…": "Bağlantı koptu ({0}), indirmeye devam ediyorum: deneme {0} / {0}…",
+  "Файл скачался не полностью, нажми ещё раз": "Dosya tam indirilmedi, tekrar dokun",
+  "OpenCode 2 (основная версия)": "OpenCode 2 (ana sürüm)",
+  "Если ещё не установлен, нажми «Установить OpenCode 2», ход виден в Терминале. Выключи переключатель, чтобы вернуться на старую версию 1.x: беседы у версий свои.": "Henüz kurulmadıysa «OpenCode 2'yi kur» düğmesine dokun; ilerleme Terminal'de görünür. Eski 1.x sürümüne dönmek için anahtarı kapat: her sürümün sohbetleri kendine ait.",
+  "Установить OpenCode 2": "OpenCode 2'yi kur",
+  "Go (подписка)": "Go (abonelik)",
+  "Другие проекты автора выходят в его канале в Telegram. Подписывайся, если интересно.": "Yazarın diğer projeleri Telegram kanalında yayınlanıyor. İlgini çekiyorsa abone ol.",
+  "Канал автора": "Yazarın kanalı",
+  "Forma (3D-модели)": "Forma (3D modeller)",
+  "Делает 3D-модели и чертежи по короткому скрипту. Агент пишет описание, Forma собирает модель и сохраняет в glb, step, stl и другие форматы. Нужна только для 3D-задач.": "Kısa bir betikten 3D model ve teknik çizim üretir. Ajan açıklamayı yazar, Forma modeli kurar ve glb, step, stl ve diğer biçimlerde kaydeder. Yalnızca 3D işleri için gerekir.",
+  "Необязательно. Ставится в Linux приложения через npm (пара мегабайт), нужен Node 18 или новее: встроенного хватает. Если не запустилась, нажми «Проверить» и пришли ответ в группу.": "İsteğe bağlı. Uygulamanın Linux'unda npm ile kurulur (birkaç megabayt), Node 18 veya üstü gerekir: gömülü olan yeterli. Başlamadıysa «Kontrol et»e dokun ve yanıtı gruba gönder.",
+  "Здесь же лежат необязательные программы для особых задач, например Forma для 3D-моделей.": "Burada ayrıca özel işler için isteğe bağlı programlar var, örneğin 3D modeller için Forma."
 }

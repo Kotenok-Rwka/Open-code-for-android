@@ -11,7 +11,10 @@ object VersionUtil {
     fun parse(raw: String?): V? {
         if (raw.isNullOrBlank()) return null
         val m = Regex("""^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$""").matchEntire(raw.trim()) ?: return null
-        return V(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
+        val major = m.groupValues[1].toIntOrNull() ?: return null
+        val minor = m.groupValues[2].toIntOrNull() ?: return null
+        val patch = m.groupValues[3].toIntOrNull() ?: return null
+        return V(major, minor, patch)
     }
 
     /**

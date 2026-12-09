@@ -10,7 +10,7 @@ object Secrets {
         Regex("AKIA[0-9A-Z]{16}"),
         Regex("xox[baprs]-[A-Za-z0-9\\-]{10,}"),
         Regex("(?i)(bearer\\s+)[A-Za-z0-9._\\-]{16,}"),
-        Regex("(?i)((?:api[_-]?key|token|secret|password|passwd)\\s*[:=]\\s*)[\"']?[^\\s\"',;]{6,}"),
+        Regex("(?i)((?:api[_-]?key|token|secret|password|passwd)\\s*[:=]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s\"',;]{6,})"),
     )
 
     @Volatile var known: List<String> = emptyList()

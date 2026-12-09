@@ -3877,5 +3877,18 @@
   "рецепт ": "recette",
   "утро": "matin",
   "(\\\\d+([.,]\\\\d+)?)\\\\s*%\\\\s*от\\\\s*(\\\\d+([.,]\\\\d+)?)": "(\\\\d+([.,]\\\\d+)?)\\\\s*%\\\\s*от\\\\s*(\\\\d+([.,]\\\\d+)?)",
-  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)"
+  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)": "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар[а-яё]*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл[а-яё]*|rub|р)",
+  "(\\\\d+([.,]\\\\d+)?)\\\\s*(доллар\\\\w*|usd|\\\\$)\\\\s*(в|to)\\\\s*(рубл\\\\w*|rub|р)": "(\\d+([.,]\\d+)?)\\s*(доллар\\w*|usd|\\$)\\s*(в|to)\\s*(рубл\\w*|rub|р)",
+  "Связь оборвалась ({0}), докачиваю: попытка {0} из {0}…": "Connexion interrompue ({0}), reprise du téléchargement : tentative {0} sur {0}…",
+  "Файл скачался не полностью, нажми ещё раз": "Le fichier n'a pas été téléchargé entièrement, appuie encore une fois",
+  "OpenCode 2 (основная версия)": "OpenCode 2 (version principale)",
+  "Если ещё не установлен, нажми «Установить OpenCode 2», ход виден в Терминале. Выключи переключатель, чтобы вернуться на старую версию 1.x: беседы у версий свои.": "S'il n'est pas encore installé, appuie sur « Installer OpenCode 2 » ; la progression s'affiche dans le Terminal. Désactive l'interrupteur pour revenir à l'ancienne version 1.x : chaque version a ses propres conversations.",
+  "Установить OpenCode 2": "Installer OpenCode 2",
+  "Go (подписка)": "Go (abonnement)",
+  "Другие проекты автора выходят в его канале в Telegram. Подписывайся, если интересно.": "Les autres projets de l'auteur sortent sur sa chaîne Telegram. Abonne-toi si ça t'intéresse.",
+  "Канал автора": "Chaîne de l'auteur",
+  "Forma (3D-модели)": "Forma (modèles 3D)",
+  "Делает 3D-модели и чертежи по короткому скрипту. Агент пишет описание, Forma собирает модель и сохраняет в glb, step, stl и другие форматы. Нужна только для 3D-задач.": "Crée des modèles 3D et des plans à partir d'un court script. L'agent écrit la description, Forma construit le modèle et l'enregistre en glb, step, stl et autres formats. Nécessaire uniquement pour les tâches 3D.",
+  "Необязательно. Ставится в Linux приложения через npm (пара мегабайт), нужен Node 18 или новее: встроенного хватает. Если не запустилась, нажми «Проверить» и пришли ответ в группу.": "Facultatif. S'installe dans le Linux de l'application via npm (quelques mégaoctets), Node 18 ou plus récent requis : celui intégré suffit. Si ça n'a pas démarré, appuie sur « Vérifier » et envoie la réponse au groupe.",
+  "Здесь же лежат необязательные программы для особых задач, например Forma для 3D-моделей.": "Ici se trouvent aussi des programmes facultatifs pour des tâches spéciales, par exemple Forma pour les modèles 3D."
 }

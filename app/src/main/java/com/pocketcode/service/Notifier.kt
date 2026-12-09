@@ -14,6 +14,8 @@ object Notifier {
     const val ACTION_APPROVAL = "com.pocketcode.action.APPROVAL"
     const val FOREGROUND_ID = 1
     private const val ALERT_ID = 2
+    // У каждой вкладки своё уведомление о подтверждении: иначе второе затирает первое.
+    private fun alertId(tab: Int) = ALERT_ID + tab.coerceAtLeast(0)
     private const val CHANNEL_WORK = "agent_work"
     private const val CHANNEL_ALERT = "agent_alert"
 
@@ -90,11 +92,11 @@ object Notifier {
                 )
                 b.addAction(0, "Продолжить", cont)
             }
-            manager(ctx).notify(ALERT_ID, b.build())
+            manager(ctx).notify(alertId(tab), b.build())
         }
     }
 
-    fun clearAlert(ctx: Context) {
-        runCatching { manager(ctx).cancel(ALERT_ID) }
+    fun clearAlert(ctx: Context, tab: Int = -1) {
+        runCatching { manager(ctx).cancel(alertId(tab)) }
     }
 }

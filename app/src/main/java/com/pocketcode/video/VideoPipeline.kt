@@ -640,9 +640,16 @@ class VideoPipeline(
         message = "Проверяю шрифты для субтитров…"
         var ass = false
         var font = false
-        val script = "if ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' ass '; then echo PC_ASS; fi; " +
+        // Шрифты лежат по-разному: Alpine — /usr/share/fonts/dejavu, Ubuntu/Debian — /usr/share/fonts/truetype/dejavu.
+        // Фильтр ass ждёт один путь, поэтому подкладываем найденные ttf симлинками в FONT_DIR.
+        val linkFonts = "D=$FONT_DIR; mkdir -p ${'$'}D; " +
+            "for S in /usr/share/fonts/dejavu /usr/share/fonts/truetype/dejavu /usr/share/fonts/TTF; do " +
+            "[ -f ${'$'}S/DejaVuSans-Bold.ttf ] && { ln -sf ${'$'}S/*.ttf ${'$'}D/ 2>/dev/null; break; }; done; "
+        val script = "if ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' ass '; then echo PC_ASS; fi; " + linkFonts +
             "if ls $FONT_DIR/DejaVuSans-Bold.ttf >/dev/null 2>&1; then echo PC_FONT; else echo 'Ставлю шрифт (один раз)…'; " +
-            "apk add --no-cache font-dejavu 2>&1 | tail -n 2; ls $FONT_DIR/DejaVuSans-Bold.ttf >/dev/null 2>&1 && echo PC_FONT; fi"
+            "if command -v apk >/dev/null 2>&1; then apk add --no-cache font-dejavu 2>&1 | tail -n 2; " +
+            "elif command -v apt-get >/dev/null 2>&1; then apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq fonts-dejavu-core 2>&1 | tail -n 2; fi; " +
+            linkFonts + "ls $FONT_DIR/DejaVuSans-Bold.ttf >/dev/null 2>&1 && echo PC_FONT; fi"
         runStreaming(script, 600) { line ->
             if (line.contains("PC_ASS")) ass = true else if (line.contains("PC_FONT")) font = true else if (line.isNotBlank()) message = line.take(120)
         }

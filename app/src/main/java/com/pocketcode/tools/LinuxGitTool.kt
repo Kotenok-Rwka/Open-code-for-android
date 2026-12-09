@@ -23,7 +23,7 @@ class LinuxGitTool(private val ws: Workspace, private val shell: Shell) : Tool {
     override fun needsApproval(input: JsonObject): Boolean {
         val a = args(input)
         val first = a.split(Regex("\\s+")).firstOrNull().orEmpty()
-        val chained = listOf(";", "&", "|", ">", "<", "`", "$(").any { a.contains(it) }
+        val chained = listOf(";", "&", "|", ">", "<", "`", "$(", "\n", "\r").any { a.contains(it) }
         val branchSafe = first != "branch" || a.split(Regex("\\s+")).drop(1).none { it in setOf("-d", "-D", "-m", "-M", "-c", "-C", "--delete") }
         return !(first in READ_ONLY_GIT && !chained && branchSafe)
     }

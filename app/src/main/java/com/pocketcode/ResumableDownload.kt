@@ -46,6 +46,10 @@ object ResumableDownload {
     /** Общий размер из ответа 206 («bytes 100-199/1000» → 1000) или -1. */
     fun totalFromContentRange(header: String?): Long = header?.substringAfterLast('/', "")?.trim()?.toLongOrNull() ?: -1L
 
+    /** Начало диапазона из ответа 206 («bytes 100-199/1000» → 100) или -1. */
+    fun startFromContentRange(header: String?): Long =
+        header?.trim()?.removePrefix("bytes")?.trim()?.substringBefore('-')?.trim()?.toLongOrNull() ?: -1L
+
     class HttpFail(val code: Int) : IOException("код $code")
 
     /**
@@ -87,6 +91,14 @@ object ResumableDownload {
                         throw IOException("сервер не принял докачку, начинаю заново")
                     }
                     val append = resp.code == 206 && have > 0
+                    if (append) {
+                        val start = startFromContentRange(resp.header("Content-Range"))
+                        // Сервер обязан продолжить ровно с нашего места; иначе файл соберётся из чужих кусков.
+                        if (start >= 0 && start != have) {
+                            target.delete()
+                            throw IOException("сервер отдал не тот диапазон, начинаю заново")
+                        }
+                    }
                     val body = resp.body ?: throw IOException("пустой ответ")
                     var done = if (append) have else 0L
                     val len = body.contentLength()

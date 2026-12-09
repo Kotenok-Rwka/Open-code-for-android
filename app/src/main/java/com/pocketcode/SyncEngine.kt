@@ -69,10 +69,32 @@ object SyncEngine {
             .apply { if (token.isNotBlank()) header("X-PocketCode-Token", token) }
             .post(out.toByteArray().toRequestBody("application/json".toMediaType()))
             .build()
-        okhttp3.OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()
-            .newCall(req).execute().use { resp -> resp.body?.string().orEmpty() }
+        Net.client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
+            .newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                // 4xx/5xx не бросают исключение сами по себе: без проверки событие считалось бы доставленным.
+                if (!resp.isSuccessful) throw java.io.IOException("HTTP ${resp.code}: ${text.take(300)}")
+                text
+            }
     }
 
     fun shouldRunLive(cfg: SyncConfig): Boolean = cfg.enabled && (cfg.mode == "LIVE" || cfg.mode == "BOTH")
     fun shouldRunPeriodic(cfg: SyncConfig): Boolean = cfg.enabled && (cfg.mode == "PERIODIC" || cfg.mode == "BOTH")
+
+    private val SEQ_LOCK = Any()
+
+    /** Атомарно бронирует следующий seq: параллельные отправки не должны получить один номер (сервер отбросит дубль). */
+    fun nextSeq(store: SettingsStore): Long = synchronized(SEQ_LOCK) {
+        val n = (store.rawGet("syncSeq")?.toLongOrNull() ?: 0L) + 1
+        store.rawPut("syncSeq", n.toString())
+        n
+    }
+
+    /** true — сейчас Wi-Fi. */
+    fun isWifiConnected(ctx: android.content.Context): Boolean = runCatching {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        val net = cm?.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
 }

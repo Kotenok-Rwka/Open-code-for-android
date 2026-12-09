@@ -3778,7 +3778,6 @@
   "Вниз": "Abajo",
   "Отменить скачивание": "Cancelar descarga",
   "Модель {0} выбрана. Сервер запускается — можно писать в чат.": "Modelo {0} elegido. El servidor arranca — ya puedes escribir.",
-  "Скачиamiento отменено. Частичный файл удалён.": "Descarga cancelada. Archivo parcial eliminado.",
   "Меньше запросов": "Menos solicitudes",
   "Меньше запросов: фоновые вызовы модели выключены, основной ответ остаётся прежним.": "Menos solicitudes: llamadas en segundo plano desactivadas, respuesta principal igual.",
   "Фоновые вызовы модели снова разрешены.": "Llamadas en segundo plano permitidas de nuevo.",

@@ -13,10 +13,10 @@ class ApprovalReceiver : BroadcastReceiver() {
         val allow = intent.getBooleanExtra("allow", false)
         if (intent.getBooleanExtra("cont", false)) {
             app.tabs.firstOrNull { it.tabNo == tab }?.send("Продолжай с того места, где остановился.")
-            Notifier.clearAlert(context)
+            Notifier.clearAlert(context, tab)
             return
         }
         app.tabs.firstOrNull { it.tabNo == tab }?.answerApproval(allow)
-        Notifier.clearAlert(context)
+        Notifier.clearAlert(context, tab)
     }
 }
