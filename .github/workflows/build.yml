@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -134,7 +135,7 @@ jobs:
           fi
           NOTES=$(git log $RANGE --no-merges --pretty='• %s' | grep -v -i -E 'ci:|\[skip' | head -40 | cut -c1-300)
           [ -z "$NOTES" ] && NOTES="• $(git log -1 --pretty=%s)"
-          printf 'Что нового %s:\n%s\n' "$FROM" "$NOTES" > notes.txt
+          printf 'Что нового %s:\n%s\n\nПК-версия: .deb (Linux) и Windows-zip прикрепляются к этому же релизу.\n' "$FROM" "$NOTES" > notes.txt
           TAG="v$APP_VERSION"
           # повторный запуск той же сборки: старый релиз с этим тегом заменяем
           if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --cleanup-tag -y; fi
@@ -144,3 +145,11 @@ jobs:
             --target "${{ github.sha }}"
           # оставляем только 10 последних релизов
           gh release list --limit 100 --json tagName -q '.[10:][].tagName' | xargs -r -I{} gh release delete {} --cleanup-tag -y
+
+      - name: ПК-пакеты в тот же релиз
+        # Тег создан через GITHUB_TOKEN, поэтому событие push по тегу не запускает desktop.yml.
+        # Запускаем его вручную: он соберёт .deb и Windows-zip и приложит их к релизу.
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[без релиза]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run desktop.yml --ref main -f tag="v$APP_VERSION"
