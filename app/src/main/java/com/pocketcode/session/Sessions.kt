@@ -70,6 +70,8 @@ data class SessionData(
     val unfinished: Boolean = false,
     /** Id беседы Antigravity CLI для этого чата: продолжение идёт через `agy --conversation <id>`. */
     val agConversationId: String? = null,
+    /** Модель Antigravity для этого чата (slug из `agy models`); null — модель по умолчанию. */
+    val agModel: String? = null,
 )
 
 /**

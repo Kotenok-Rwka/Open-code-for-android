@@ -1437,6 +1437,7 @@ class ChatController(
         ocSessionId = null
         ocSessionTitle = ""
         agConversationId = null
+        agModel = null
         loadOcProject()
         refreshProjects()
         items += UiItem.Notice(if (ocSessionId != null)
@@ -2261,6 +2262,7 @@ class ChatController(
         agent = null
         currentId = data.id
         agConversationId = data.agConversationId
+        agModel = data.agModel
         updateContextUsage()
         streamingIndex = null
         return true
@@ -2314,7 +2316,7 @@ class ChatController(
         val copied = items.take(end).toList()
         val id = UUID.randomUUID().toString()
         val title = BRANCH_PREFIX + label.ifBlank { "Ветка ${branches.size + 1}" }
-        val data = SessionData(id, title, System.currentTimeMillis(), copied, history.take(100), currentProject)
+        val data = SessionData(id, title, System.currentTimeMillis(), copied, history.take(100), currentProject, agModel = agModel)
         scope.launch {
             sessions.save(data)
             withContext(Dispatchers.Main) {
@@ -2346,6 +2348,7 @@ class ChatController(
             // после старта приложения (см. resumeInterrupted), а не пропадает вместе с ним.
             unfinished = running,
             agConversationId = agConversationId,
+            agModel = agModel,
         )
         return scope.launch {
             sessions.save(data)
@@ -4520,6 +4523,44 @@ class ChatController(
      * `agy --continue` берёт последнюю беседу, и два чата на телефоне смешивали бы ответы.
      */
     private var agConversationId by mutableStateOf<String?>(null)
+
+    /**
+     * Модель Antigravity для этого чата (slug из `agy models`). null — модель по умолчанию:
+     * её выбирает сам Antigravity, и на бесплатном плане без подписки выбора нет.
+     */
+    var agModel by mutableStateOf<String?>(null)
+        private set
+    var agModelList by mutableStateOf<List<AntigravityCli.Model>>(emptyList())
+        private set
+    var agModelsBusy by mutableStateOf(false)
+        private set
+    var agModelsNote by mutableStateOf("")
+        private set
+
+    /** Список моделей из `agy models`: одно имя на строку, slug и подпись через табуляцию. */
+    fun loadAgModels() {
+        if (agModelsBusy || !linuxActive) return
+        agModelsBusy = true
+        agModelsNote = ""
+        scope.launch {
+            val raw = runCatching {
+                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy models 2>&1", 90)
+            }.getOrDefault("")
+            agModelList = AntigravityCli.parseModels(raw)
+            agModelsNote = if (agModelList.isEmpty()) {
+                raw.lines().firstOrNull { it.isNotBlank() }?.trim()?.take(300).orEmpty()
+            } else ""
+            agModelsBusy = false
+        }
+    }
+
+    /** Запоминает модель в этом чате: следующий запрос идёт с `--model <slug>`. */
+    fun setAgModelValue(v: String) {
+        agModel = v.trim().ifBlank { null }
+        if (currentId == null) currentId = UUID.randomUUID().toString()
+        persist()
+    }
+
     var ocModel by mutableStateOf(settingsStore.rawGet("ocModel") ?: "")
     private var ocContinue = settingsStore.rawGet("ocContinue|" + currentProject)?.let { it == "1" }
         ?: (if (isTab) false else settingsStore.rawGet("ocContinue") == "1")
@@ -6187,7 +6228,10 @@ class ChatController(
         // на телефоне смешали бы контекст. stream-json даёт прогресс и id в каждом событии.
         val resume = agConversationId?.filter { it.isLetterOrDigit() || it == '-' }?.takeIf { it.isNotEmpty() }
             ?.let { "--conversation " + it + " " } ?: ""
-        val cmd = proxyEnv() + "agy --output-format stream-json " + resume + "-p " + q
+        // Модель из списка `agy models`; без выбора agy берёт модель по умолчанию.
+        val model = agModel?.filter { it.isLetterOrDigit() || it in "-_./:" }?.takeIf { it.isNotEmpty() }
+            ?.let { "--model " + it + " " } ?: ""
+        val cmd = proxyEnv() + "agy --output-format stream-json " + model + resume + "-p " + q
         val myRun = ++runId
         job = scope.launch {
             var proc: Process? = null
@@ -6246,7 +6290,7 @@ class ChatController(
                         "Antigravity завершился с кодом $code.\n\n💡 Это бета-функция. Проверь по порядку: " +
                             "1) VPN включён, страна выхода поддерживается Google; " +
                             "2) выполнен вход: Терминал → «Antigravity: войти»; " +
-                            "3) есть подписка Google AI Pro/Ultra; " +
+                            "3) модель из списка доступна твоему аккаунту (на бесплатном плане выбора модели нет); " +
                             "4) CLI установлен: Терминал → «Установить Antigravity (бета)».\n\nВывод:\n" +
                             (body.ifBlank { evError.orEmpty() }).takeLast(1200)
                                 .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }

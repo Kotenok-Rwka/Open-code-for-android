@@ -579,7 +579,8 @@ fun ChatScreen(
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenOcSessions, label = { Text(if (vm.ocSessionId != null) vm.ocSessionTitle.take(16) else "Диалоги", maxLines = 1) }, leadingIcon = { Icon(AppIcons.History, null, Modifier.size(16.dp)) })
                     if (vm.ocCtxTokens > 60_000 && !vm.running) androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { vm.compactOcSession() }, label = { Text("Сжать ≈${vm.ocCtxTokens / 1000}к") })
                 } else if (vm.antigravityMode) {
-                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenTerminal, label = { Text("agy · бета") }, leadingIcon = { Icon(AppIcons.Cpu, null, Modifier.size(16.dp)) })
+                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { modelDraft = vm.agModel.orEmpty(); vm.loadAgModels(); dlg = "agmodel" }, label = { Text(vm.agModel ?: "модель по умолчанию", maxLines = 1) }, leadingIcon = { Icon(AppIcons.Cpu, null, Modifier.size(16.dp)) })
+                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenTerminal, label = { Text("agy · бета") })
                 } else {
                     val active = vm.profiles.firstOrNull { it.id == vm.activeProfileId }
                     Box {
@@ -1148,6 +1149,33 @@ fun ChatScreen(
             },
             confirmButton = { TextButton(onClick = { vm.setOcModelValue(modelDraft.trim()); dlg = "" }) { Text("Применить") } },
             dismissButton = { TextButton(onClick = { dlg = "" }) { Text("Отмена") } },
+        )
+    }
+    if (dlg == "agmodel") {
+        AlertDialog(
+            onDismissRequest = { dlg = "" },
+            title = { Text("Модель Antigravity") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(value = modelDraft, onValueChange = { modelDraft = it }, singleLine = true, label = { Text("slug модели, пусто — по умолчанию") }, modifier = Modifier.fillMaxWidth())
+                    Text("Список берётся командой agy models в Linux.", style = MaterialTheme.typography.labelSmall)
+                    if (vm.agModelsBusy) Text("Загружаю список…", style = MaterialTheme.typography.labelSmall)
+                    if (!vm.agModelsBusy && vm.agModelList.isEmpty()) Text(
+                        "Список пуст. На бесплатном плане без подписки режим работает, но выбрать модель нельзя — Antigravity берёт модель по умолчанию. Заодно проверь вход: Терминал → «Antigravity: войти». " + vm.agModelsNote,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    vm.agModelList.take(80).forEach { m ->
+                        TextButton(onClick = { vm.setAgModelValue(m.id); dlg = "" }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(m.name)
+                                Text(m.id, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.setAgModelValue(modelDraft.trim()); dlg = "" }) { Text("Применить") } },
+            dismissButton = { TextButton(onClick = { vm.setAgModelValue(""); dlg = "" }) { Text("По умолчанию") } },
         )
     }
     if (dlg == "model") {

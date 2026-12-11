@@ -112,7 +112,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                             AssistChip(onClick = { vm.termRun("opencode stats", 120) }, label = { Text("Статистика") })
                         }
                         Text(
-                            "Google Antigravity CLI (agy) — терминальная версия Antigravity. Это бета, на телефоне её не проверяли. Включай только с хорошим VPN, если ты в России или другой неподдерживаемой стране. Без подписки Google (Google AI Pro/Ultra) режим не работает. Обычный DNS для нейросетей сам по себе не обходит ограничение, VPN — помогает. Установщик — bash-скрипт (bash поставится сам), нужно около 1 ГБ свободного места: архив 100 МБ, сам agy 323 МБ.",
+                            "Google Antigravity CLI (agy) — терминальная версия Antigravity. Это бета, на телефоне её не проверяли. Включай только с хорошим VPN, если ты в России или другой неподдерживаемой стране. Бесплатный аккаунт тоже работает, но выбора модели там нет: Antigravity берёт модель по умолчанию. Обычный DNS для нейросетей сам по себе не обходит ограничение, VPN — помогает. Установщик — bash-скрипт (bash поставится сам), нужно около 1 ГБ свободного места: архив 100 МБ, сам agy 323 МБ.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

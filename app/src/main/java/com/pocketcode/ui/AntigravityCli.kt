@@ -11,7 +11,8 @@ package com.pocketcode.ui
  * - Antigravity работает не во всех странах. В России и других неподдерживаемых странах
  *   нужен хороший VPN с выходом в поддерживаемой стране. Обычный «хороший для нейросетей» DNS
  *   сам по себе не помогает: Google смотрит на страну Google-аккаунта и адрес входа.
- * - Без доступа к Antigravity (подписка Google AI Pro/Ultra или ключ Gemini API) режим не работает.
+ * - Бесплатный аккаунт тоже работает, но выбора модели там нет: Antigravity сам берёт
+ *   модель по умолчанию. Список моделей (`agy models`) шире с подпиской Google AI Pro/Ultra.
  */
 object AntigravityCli {
     const val TITLE = "Antigravity CLI (бета)"
@@ -22,7 +23,7 @@ object AntigravityCli {
 
         Включай только с хорошим VPN, если ты в России или другой стране, где Google Antigravity не поддерживается. Без VPN вход и запросы, скорее всего, не пройдут. Обход страны аккаунта может нарушать правила Google.
 
-        Нужен доступ к Antigravity: без подписки Google (Google AI Pro или Ultra) режим не заработает.
+        Бесплатный аккаунт Google тоже работает, но выбора модели там нет: Antigravity берёт модель по умолчанию. С подпиской Google AI Pro/Ultra список моделей шире.
 
         Обычный DNS, который хорошо работает для нейросетей, ограничение не обходит: Google проверяет страну аккаунта и адрес, с которого ты входишь. VPN с выходом в поддерживаемой стране работает, но надёжнее — ключ Gemini API (modelProvider: gemini в настройках CLI).
 
@@ -72,6 +73,28 @@ object AntigravityCli {
             }
             else -> null
         }
+    }
+
+    /** Модель из `agy models`: slug для `--model` и подпись для списка. */
+    data class Model(val id: String, val name: String)
+
+    /**
+     * Разбирает вывод `agy models`: одна модель на строку, slug и подпись через табуляцию
+     * (например, «gemini-3.8-flash-high<TAB>Gemini 3.8 Flash (High)»).
+     * Строки без табуляции (прогресс «Fetching available models…», ошибка входа) пропускаем.
+     */
+    fun parseModels(output: String): List<Model> {
+        val out = ArrayList<Model>()
+        for (line in output.lineSequence()) {
+            val parts = line.trim().split('\t').map { it.trim() }
+            if (parts.size < 2) continue
+            val id = parts[0]
+            val name = parts[1]
+            if (id.isEmpty() || name.isEmpty() || id.length > 80 || name.length > 80) continue
+            if (!id.all { it.isLetterOrDigit() || it in "-_./:" }) continue
+            if (out.none { it.id == id }) out += Model(id, name)
+        }
+        return out
     }
 
     // Знак § вместо $, чтобы не экранировать каждую строку скрипта.
