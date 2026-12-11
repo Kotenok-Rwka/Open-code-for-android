@@ -48,6 +48,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
     var tty by remember { mutableStateOf(false) }
     var danger by remember { mutableStateOf<String?>(null) }
     var cheat by remember { mutableStateOf(false) }
+    var agWarn by remember { mutableStateOf(false) }
     // -1 — «черновик», иначе индекс в истории команд для стрелок ↑/↓.
     var histIdx by remember { mutableStateOf(-1) }
     val list = rememberLazyListState()
@@ -109,6 +110,15 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                             AssistChip(onClick = { cmd = "opencode run \"привет\"" }, label = { Text("Пример запуска") })
                             AssistChip(onClick = { tty = true; vm.termRun("opencode auth login", 600, true) }, label = { Text("Войти (auth login)") })
                             AssistChip(onClick = { vm.termRun("opencode stats", 120) }, label = { Text("Статистика") })
+                        }
+                        Text(
+                            "Google Antigravity CLI (agy) — терминальная версия Antigravity. Это бета, на телефоне её не проверяли. Включай только с хорошим VPN, если ты в России или другой неподдерживаемой стране. Без подписки Google (Google AI Pro/Ultra) режим не работает. Обычный DNS для нейросетей сам по себе не обходит ограничение, VPN — помогает. Установщик — bash-скрипт (bash поставится сам), нужно около 1 ГБ свободного места: архив 100 МБ, сам agy 323 МБ.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AssistChip(onClick = { agWarn = true }, label = { Text("Установить Antigravity (бета)") })
+                            AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version", 120) }, label = { Text("Версия agy") })
+                            AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --no-browser", 600, true) }, label = { Text("Antigravity: войти") })
                         }
                     }
                     Text("Команды идут в ту же среду, что и у агента (Linux, если включён, иначе Android-оболочка), в папке проекта. Лимит одной команды 10 минут (кнопка «Стоп» прервёт раньше).", style = MaterialTheme.typography.bodySmall)
@@ -275,6 +285,13 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
             dismissButton = { TextButton(onClick = { danger = null }) { Text("Отмена") } },
         )
     }
+    if (agWarn) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { agWarn = false },
+        title = { Text(AntigravityCli.TITLE) },
+        text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall) } },
+        confirmButton = { TextButton(onClick = { agWarn = false; vm.termRun(AntigravityCli.command(), 1800) }) { Text("Установить") } },
+        dismissButton = { TextButton(onClick = { agWarn = false }) { Text("Отмена") } },
+    )
     if (cheat) androidx.compose.material3.AlertDialog(
         onDismissRequest = { cheat = false },
         title = { Text("Шпаргалка по командам") },

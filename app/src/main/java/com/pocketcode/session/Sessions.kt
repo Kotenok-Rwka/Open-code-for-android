@@ -68,6 +68,8 @@ data class SessionData(
     val project: String = "",
     /** true — агент работал, когда процесс оборвался. По этой метке запуск продолжается после старта. */
     val unfinished: Boolean = false,
+    /** Id беседы Antigravity CLI для этого чата: продолжение идёт через `agy --conversation <id>`. */
+    val agConversationId: String? = null,
 )
 
 /**

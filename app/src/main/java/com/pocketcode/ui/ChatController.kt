@@ -889,7 +889,7 @@ class ChatController(
 
     /** Новичку без ключей показываем кнопку «Начать бесплатно», пока он её не скроет или не подключит модель. */
     val needsFreeStart: Boolean
-        get() = !freeStartHidden && settings.apiKey.isBlank() && profiles.all { it.apiKey.isBlank() } && !openCodeMode
+        get() = !freeStartHidden && settings.apiKey.isBlank() && profiles.all { it.apiKey.isBlank() } && !openCodeMode && !antigravityMode
 
     fun hideFreeStart() {
         freeStartHidden = true
@@ -1436,6 +1436,7 @@ class ChatController(
         ocPreviews.clear()
         ocSessionId = null
         ocSessionTitle = ""
+        agConversationId = null
         loadOcProject()
         refreshProjects()
         items += UiItem.Notice(if (ocSessionId != null)
@@ -1809,6 +1810,7 @@ class ChatController(
         agent = null
         currentId = null
         contextUsed = 0
+        agConversationId = null
     }
 
     /**
@@ -2258,6 +2260,7 @@ class ChatController(
         history = data.history.toMutableList()
         agent = null
         currentId = data.id
+        agConversationId = data.agConversationId
         updateContextUsage()
         streamingIndex = null
         return true
@@ -2342,6 +2345,7 @@ class ChatController(
             // Метка «ход не закончен» переживает смерть процесса: по ней запуск продолжается
             // после старта приложения (см. resumeInterrupted), а не пропадает вместе с ним.
             unfinished = running,
+            agConversationId = agConversationId,
         )
         return scope.launch {
             sessions.save(data)
@@ -4494,8 +4498,28 @@ class ChatController(
         get() = openCodeModeState
         set(value) {
             openCodeModeState = value
+            if (value) antigravityModeState = false
             if (!isTab) settingsStore.rawPut("openCodeMode", if (value) "1" else "0")
         }
+
+    /**
+     * Режим Google Antigravity CLI (`agy`) — терминальная версия Antigravity. Бета: клиент
+     * официально рассчитан на Linux с glibc, в proot на телефоне его не проверяли.
+     * Запросы идут в ту же беседу через `agy --conversation <id>`, без API-ключа приложения.
+     */
+    private var antigravityModeState by mutableStateOf(if (isTab) false else settingsStore.rawGet("antigravityMode") == "1")
+    var antigravityMode: Boolean
+        get() = antigravityModeState
+        set(value) {
+            antigravityModeState = value
+            if (value) openCodeModeState = false
+            if (!isTab) settingsStore.rawPut("antigravityMode", if (value) "1" else "0")
+        }
+    /**
+     * Id беседы Antigravity. Живёт в самом чате (SessionData), а не «последняя беседа на машине»:
+     * `agy --continue` берёт последнюю беседу, и два чата на телефоне смешивали бы ответы.
+     */
+    private var agConversationId by mutableStateOf<String?>(null)
     var ocModel by mutableStateOf(settingsStore.rawGet("ocModel") ?: "")
     private var ocContinue = settingsStore.rawGet("ocContinue|" + currentProject)?.let { it == "1" }
         ?: (if (isTab) false else settingsStore.rawGet("ocContinue") == "1")
@@ -4524,12 +4548,13 @@ class ChatController(
         settingsStore.rawPut("ocSessTitle|" + currentProject, ocSessionTitle)
     }
 
-    fun setOcModelValue(v: String) { ocModel = v; settingsStore.rawPut("ocModel|" + currentProject, v); if (!isTab) settingsStore.rawPut("ocModel", v) }
+    fun setOcModelValue(v: String) { ocModel = v;         settingsStore.rawPut("ocModel|" + currentProject, v); if (!isTab) settingsStore.rawPut("ocModel", v) }
 
     /** Модель и беседа OpenCode помнятся отдельно для каждого проекта. */
     private fun loadOcProject() {
         // Ранее табы пропускали загрузку: вторая вкладка начинала беседу без сессии проекта.
         settingsStore.rawGet("ocModel|" + currentProject)?.let { ocModel = it }
+
         val s = settingsStore.rawGet("ocSess|" + currentProject).orEmpty().split('\u001f')
         ocSessionId = s.getOrNull(0)?.takeIf { it.isNotBlank() }
         ocSessionTitle = s.getOrNull(1).orEmpty()
@@ -6136,6 +6161,121 @@ class ChatController(
         }
     }
 
+    /**
+     * Antigravity CLI (бета): один запрос через `agy -p` в Linux, ответ — в тот же чат.
+     * Вывод читаем по мере поступления, чтобы было видно прогресс. Ошибки объясняем
+     * человеческим языком: VPN, вход и подписка — самые частые причины.
+     */
+    private fun sendViaAntigravity(prompt: String) {
+        if (!linuxActive) {
+            items += UiItem.Error("Режим Antigravity работает только в Linux: включи Linux в разделе «Проекты», затем в «Терминале» нажми «Установить Antigravity (бета)». Это бета-функция.")
+            return
+        }
+        if (currentId == null) currentId = UUID.randomUUID().toString()
+        items += UiItem.User(prompt, 0, System.currentTimeMillis())
+        val reply = UiItem.Assistant("⏳ Antigravity (бета) думает… Первый ответ может идти минуту.", System.currentTimeMillis())
+        items += reply
+        running = true
+        lastRunFailed = false
+        persist()
+        startService()
+        Notifier.clearAlert(app, tabNo)
+        val at = items.indexOfFirst { it === reply }
+        val q = "'" + prompt.replace("'", "'\\''") + "'"
+        // Флаги ставим до -p: сам agy просит не держать --output-format после промпта.
+        // Продолжаем по id беседы: --continue взял бы последнюю беседу на машине, и два чата
+        // на телефоне смешали бы контекст. stream-json даёт прогресс и id в каждом событии.
+        val resume = agConversationId?.filter { it.isLetterOrDigit() || it == '-' }?.takeIf { it.isNotEmpty() }
+            ?.let { "--conversation " + it + " " } ?: ""
+        val cmd = proxyEnv() + "agy --output-format stream-json " + resume + "-p " + q
+        val myRun = ++runId
+        job = scope.launch {
+            var proc: Process? = null
+            try {
+                val pb = linuxShell.builder(cmd, workspace.root).redirectErrorStream(true)
+                val p = pb.start()
+                proc = p
+                p.outputStream.close()
+                val raw = StringBuilder()
+                val shown = StringBuilder()
+                var answer: String? = null
+                var convId: String? = null
+                var evError: String? = null
+                var lastPaint = 0L
+                withContext(Dispatchers.IO) {
+                    p.inputStream.bufferedReader().use { r ->
+                        while (true) {
+                            val line = try { r.readLine() } catch (e: java.io.IOException) { null } ?: break
+                            raw.append(line).append('\n')
+                            val ev = AntigravityCli.parseEvent(line) ?: continue
+                            ev.conversationId?.let { convId = it }
+                            if (ev.textDelta.isNotEmpty()) shown.append(ev.textDelta)
+                            ev.answer?.let { answer = it }
+                            ev.error?.let { evError = it }
+                            val now = System.currentTimeMillis()
+                            if (shown.isNotEmpty() && now - lastPaint > 700) {
+                                lastPaint = now
+                                val clean = ansi.replace(shown.toString(), "").trim()
+                                withContext(Dispatchers.Main) {
+                                    if (at >= 0 && at < items.size) items[at] = UiItem.Assistant(clean)
+                                }
+                            }
+                        }
+                    }
+                }
+                val code = runCatching { p.waitFor() }.getOrDefault(-1)
+                val body = ansi.replace((answer ?: shown.toString()).trim(), "").trim()
+                // Id запоминаем в этом чате: следующий запрос продолжится именно эту беседу.
+                val gotId = convId
+                if (gotId != null) {
+                    withContext(Dispatchers.Main) {
+                        val changed = agConversationId != gotId
+                        agConversationId = gotId
+                        if (changed) persist()
+                    }
+                }
+                // Беседа на стороне Antigravity могла исчезнуть: тогда следующий запрос начнёт новую.
+                val lostConv = evError?.contains("not found") == true
+                if (lostConv) {
+                    agConversationId = null
+                    persist()
+                }
+                if (body.isBlank() || code != 0) {
+                    lastRunFailed = true
+                    items += UiItem.Error(
+                        "Antigravity завершился с кодом $code.\n\n💡 Это бета-функция. Проверь по порядку: " +
+                            "1) VPN включён, страна выхода поддерживается Google; " +
+                            "2) выполнен вход: Терминал → «Antigravity: войти»; " +
+                            "3) есть подписка Google AI Pro/Ultra; " +
+                            "4) CLI установлен: Терминал → «Установить Antigravity (бета)».\n\nВывод:\n" +
+                            (body.ifBlank { evError.orEmpty() }).takeLast(1200)
+                                .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
+                                .ifBlank { "(пусто)" } +
+                            (if (lostConv) "\n\nБеседа на стороне Antigravity не найдена: следующий запрос начнёт новую." else ""),
+                    )
+                } else if (at >= 0 && at < items.size) {
+                    items[at] = UiItem.Assistant(Secrets.mask(body), System.currentTimeMillis())
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                lastRunFailed = true
+                items += UiItem.Error("Не удалось запустить Antigravity: ${e.message ?: e}")
+            } finally {
+                proc?.destroyForcibly()
+                if (myRun == runId) {
+                    finishRun()
+                    if (!lastRunFailed && queue.isNotEmpty()) {
+                        val next = queue.removeAt(0).also { saveQueue() }
+                        send(next)
+                    } else if (!appVisible) {
+                        Notifier.alert(app, "Antigravity закончил", (items.lastOrNull { it is UiItem.Assistant } as? UiItem.Assistant)?.text?.takeLast(200) ?: "Готово", continueTab = tabNo)
+                    }
+                }
+            }
+        }
+    }
+
     /** "!команда" — выполнить shell прямо из ввода, вывод в чат, без агента и без изменений в истории модели. */
     private fun runShellInline(command: String) {
         if (command.isEmpty()) return
@@ -6158,6 +6298,7 @@ class ChatController(
         }
         beginStats()
         if (openCodeMode && trimmed.isNotEmpty() && !trimmed.startsWith("/")) { sendViaOpenCode(mentionExpand(extensions.expand(trimmed) ?: trimmed), shown = trimmed); return }
+        if (antigravityMode && trimmed.isNotEmpty() && !trimmed.startsWith("/")) { sendViaAntigravity(mentionExpand(extensions.expand(trimmed) ?: trimmed)); return }
         if (settings.apiKey.isBlank()) {
             items += UiItem.Error("Сначала укажи API-ключ в настройках (шестерёнка сверху).")
             return

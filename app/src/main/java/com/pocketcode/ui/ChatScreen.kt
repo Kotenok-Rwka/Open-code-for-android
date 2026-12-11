@@ -537,6 +537,7 @@ fun ChatScreen(
                 }
             }
             var modeMenu by remember { mutableStateOf(false) }
+            var agWarn by remember { mutableStateOf(false) }
             Row(
                 Modifier.fillMaxWidth().tourAnchor("quick").horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -545,16 +546,23 @@ fun ChatScreen(
                 Box {
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), 
                         onClick = { modeMenu = true },
-                        label = { Text((if (vm.phoneMode.enabled) "Телефон" else if (vm.openCodeMode) "OpenCode" else if (vm.planMode) "План" else "Обычный") + " ▾") },
+                        label = { Text((if (vm.phoneMode.enabled) "Телефон" else if (vm.openCodeMode) "OpenCode" else if (vm.antigravityMode) "Antigravity β" else if (vm.planMode) "План" else "Обычный") + " ▾") },
                     )
                     DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                        listOf("Обычный", "OpenCode", "План", "Телефон").forEachIndexed { i, label ->
+                        listOf("Обычный", "OpenCode", "План", "Телефон", "Antigravity (бета)").forEachIndexed { i, label ->
                             DropdownMenuItem(text = { Text(label) }, onClick = {
-                                vm.openCodeMode = i == 1; vm.planMode = i == 2
-                                vm.phoneMode.chooseEnabled(i == 3)
                                 modeMenu = false
-                                // режим «Телефон» без службы доступности бесполезен: сразу ведём на настройку
-                                if (i == 3 && !vm.phoneMode.ready) onOpenPhone()
+                                // Antigravity — бета и работает только через VPN в неподдерживаемых странах:
+                                // сначала предупреждаем, режим включаем только после согласия
+                                if (i == 4) {
+                                    agWarn = true
+                                } else {
+                                    vm.antigravityMode = false
+                                    vm.openCodeMode = i == 1; vm.planMode = i == 2
+                                    vm.phoneMode.chooseEnabled(i == 3)
+                                    // режим «Телефон» без службы доступности бесполезен: сразу ведём на настройку
+                                    if (i == 3 && !vm.phoneMode.ready) onOpenPhone()
+                                }
                             })
                         }
                     }
@@ -570,6 +578,8 @@ fun ChatScreen(
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { modelDraft = vm.ocModel; vm.loadOcModels(); dlg = "ocmodel" }, label = { Text(vm.ocModel.ifBlank { "по умолчанию" }.take(22), maxLines = 1) }, leadingIcon = { Icon(AppIcons.Cpu, null, Modifier.size(16.dp)) })
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenOcSessions, label = { Text(if (vm.ocSessionId != null) vm.ocSessionTitle.take(16) else "Диалоги", maxLines = 1) }, leadingIcon = { Icon(AppIcons.History, null, Modifier.size(16.dp)) })
                     if (vm.ocCtxTokens > 60_000 && !vm.running) androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { vm.compactOcSession() }, label = { Text("Сжать ≈${vm.ocCtxTokens / 1000}к") })
+                } else if (vm.antigravityMode) {
+                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenTerminal, label = { Text("agy · бета") }, leadingIcon = { Icon(AppIcons.Cpu, null, Modifier.size(16.dp)) })
                 } else {
                     val active = vm.profiles.firstOrNull { it.id == vm.activeProfileId }
                     Box {
@@ -597,6 +607,20 @@ fun ChatScreen(
                 vm.lastPreview?.let { pv -> androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { vm.previewUrl = pv }, label = { Text("Превью") }) }
                 androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { showNewChat = true }, label = { Text("Новый чат") }, leadingIcon = { Icon(AppIcons.Plus, null, Modifier.size(16.dp)) })
             }
+            if (agWarn) androidx.compose.material3.AlertDialog(
+                onDismissRequest = { agWarn = false },
+                title = { Text(AntigravityCli.TITLE) },
+                text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall) } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        agWarn = false
+                        vm.openCodeMode = false; vm.planMode = false
+                        vm.phoneMode.chooseEnabled(false)
+                        vm.antigravityMode = true
+                    }) { Text("Включить бету") }
+                },
+                dismissButton = { TextButton(onClick = { agWarn = false }) { Text("Отмена") } },
+            )
             val lastAnswer = vm.items.lastOrNull { it is UiItem.Assistant }?.let { (it as UiItem.Assistant).text }.orEmpty()
             if (lastAnswer.isNotBlank() && input.isBlank() && !vm.running) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
