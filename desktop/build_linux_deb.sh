@@ -38,9 +38,10 @@ Description: PocketCode Desktop companion
  continues from any connected device.
 EOF
 
-# features.py обязателен: его импортирует pocketcode_desktop.py. Без него
-# установленное приложение падает с ModuleNotFoundError ещё до окна.
-cp features.py pocketcode_desktop.py pocketcode_app.py ide_bridge.py version.py \
+# features.py обязателен: его импортирует pocketcode_desktop.py, а ui_kit.py — 
+# pocketcode_app.py (кнопки, пузыри, карточки Aurora). Без них установленное
+# приложение падает с ModuleNotFoundError ещё до окна.
+cp features.py ui_kit.py pocketcode_desktop.py pocketcode_app.py ide_bridge.py version.py \
    "$PKG/usr/lib/pocketcode-desktop/"
 cp pocketcode-desktop.svg "$PKG/usr/share/icons/hicolor/scalable/apps/"
 # Исходники в рабочей папке могут быть 660: dpkg сохраняет режим, и тогда обычный

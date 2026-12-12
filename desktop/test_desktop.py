@@ -5,6 +5,7 @@
 Запуск: python3 -m unittest discover -s desktop -p 'test_*.py'
 """
 
+import ast
 import http.client
 import importlib.util
 import json
@@ -2107,9 +2108,48 @@ class PackagingTest(unittest.TestCase):
     замороженный exe показывал версию 4.5.6 — здесь это ловится.
     """
 
+    # Все локальные модули, без которых окно не откроется: их обязан класть в пакет
+    # build_linux_deb.sh. Список проверяется и статически, и по содержимому .deb.
+    MODULES = ("features.py", "pocketcode_app.py", "pocketcode_desktop.py",
+               "ide_bridge.py", "ui_kit.py", "version.py")
+
     @classmethod
     def setUpClass(cls):
         cls.m = load_module()
+
+    def test_local_imports_are_all_packaged(self):
+        """Любой свой модуль, который импортирует окно, должен быть в MODULES.
+
+        Так ловится забытый файл: раньше в .deb не попал features.py, теперь — ui_kit.py.
+        """
+        here = Path(__file__).resolve().parent
+        local = {p.stem for p in here.glob("*.py")}
+        needed = set()
+        for name in ("pocketcode_app.py", "pocketcode_desktop.py"):
+            tree = ast.parse((here / name).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    needed |= {a.name.split(".")[0] for a in node.names}
+                elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                    needed.add(node.module.split(".")[0])
+        packaged = {name[:-3] for name in self.MODULES}
+        self.assertEqual(sorted((needed & local) - packaged), [],
+                         "локальный модуль импортируется, но не попадает в пакет")
+
+    def test_windows_builds_keep_ui_kit(self):
+        """ui_kit импортируется под `if tk is not None`, поэтому ему нужен hidden-import.
+
+        Без него exe в режиме --windowed падает молча: консоли нет, ошибку не видно.
+        """
+        here = Path(__file__).resolve().parent
+        ps1 = (here / "build_windows.ps1").read_text(encoding="utf-8")
+        self.assertIn("--hidden-import ui_kit", ps1)
+        self.assertIn("--hidden-import features", ps1)
+        for wf in (here.parent / ".github/workflows/desktop.yml",
+                   here.parent / ".github/workflows/desktop-windows.yml"):
+            text = wf.read_text(encoding="utf-8")
+            self.assertIn("--hidden-import ui_kit", text, f"{wf.name}: нет hidden-import ui_kit")
+            self.assertIn("--hidden-import features", text, f"{wf.name}: нет hidden-import features")
 
     def test_app_version_prefers_env(self):
         old = os.environ.get("PC_VERSION")
@@ -2143,8 +2183,7 @@ class PackagingTest(unittest.TestCase):
         script = Path(__file__).resolve().parent / "build_linux_deb.sh"
         text = script.read_text(encoding="utf-8")
         # статическая проверка: скрипт обязан класть в пакет все локальные модули
-        for name in ("features.py", "pocketcode_app.py", "pocketcode_desktop.py",
-                     "ide_bridge.py", "version.py"):
+        for name in self.MODULES:
             self.assertIn(name, text)
         self.assertIn("--root-owner-group", text)
         if not (sys.platform.startswith("linux") and shutil.which("bash")
@@ -2160,8 +2199,7 @@ class PackagingTest(unittest.TestCase):
 
             listing = subprocess.run(["dpkg-deb", "-c", str(debs[0])], check=True,
                                      capture_output=True, text=True).stdout
-            for name in ("features.py", "pocketcode_app.py", "pocketcode_desktop.py",
-                         "ide_bridge.py", "version.py"):
+            for name in self.MODULES:
                 self.assertIn(f"/usr/lib/pocketcode-desktop/{name}", listing,
                               f"{name} не попал в .deb")
             self.assertIn("/usr/share/icons/hicolor/scalable/apps/pocketcode-desktop.svg", listing)
@@ -2173,6 +2211,11 @@ class PackagingTest(unittest.TestCase):
             subprocess.run(["dpkg-deb", "-x", str(debs[0]), str(root)],
                            check=True, capture_output=True)
             lib = root / "usr/lib/pocketcode-desktop"
+            # ui_kit.py импортирует tkinter: в CI его может не быть, поэтому только
+            # компилируем файл — синтаксис проверяется, окно не нужно.
+            r = subprocess.run([sys.executable, "-m", "py_compile", str(lib / "ui_kit.py")],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
             # ровно эта поломка (нет features) не давала приложению запуститься
             r = subprocess.run(
                 [sys.executable, "-c", "import features, pocketcode_desktop as c; print(c.app_version())"],

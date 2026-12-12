@@ -14,8 +14,12 @@ Set-Content -Path (Join-Path $PSScriptRoot "version.txt") -Value $ver -NoNewline
 
 # qrcode и pillow нужны QR-сопряжению в самом exe, cryptography — шифрованию синхронизации.
 python -m pip install --upgrade pyinstaller cryptography qrcode pillow
+# ui_kit импортируется внутри `if tk is not None` — без hidden-import окно в exe
+# падает без консоли с ModuleNotFoundError: ui_kit.
 python -m PyInstaller --noconfirm --onefile --windowed `
   --name PocketCodeDesktop `
+  --hidden-import ui_kit `
+  --hidden-import features `
   --add-data "version.txt;." `
   --add-data "pocketcode_desktop.py;." `
   --add-data "version.py;." `
