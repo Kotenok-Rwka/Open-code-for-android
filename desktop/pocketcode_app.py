@@ -24,10 +24,12 @@ from pathlib import Path
 
 try:
     import tkinter as tk
+    import tkinter.font as tkfont
     from tkinter import ttk, filedialog, messagebox, simpledialog
 except ImportError:  # без Tkinter окно не построить — сообщим об этом в run()
     tk = None
     ttk = None
+    tkfont = None
     filedialog = None
     messagebox = None
     simpledialog = None
@@ -37,6 +39,9 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import pocketcode_desktop as core  # noqa: E402
+
+if tk is not None:
+    from ui_kit import ChatBubble, NavButton, RoundedButton, card, mix  # noqa: E402
 
 BG = "#0a1120"
 SIDEBAR = "#0d1729"
@@ -72,6 +77,7 @@ NAV = [
 ]
 
 RUN_MODE = {"Агент": "agent", "Только ответ": "ask", "План": "plan"}
+COMPOSER_HINT = "Напиши задачу… Ctrl+Enter — отправить"
 
 
 class App:
@@ -124,18 +130,39 @@ class App:
         st.configure("TFrame", background=BG)
         st.configure("TLabel", background=BG, foreground=TEXT, font=(FONT, 10))
         st.configure("TCheckbutton", background=BG, foreground=TEXT, font=(FONT, 10))
-        st.map("TCheckbutton", background=[("active", BG)])
+        st.map("TCheckbutton", background=[("active", BG)],
+               indicatorcolor=[("selected", self.accent), ("!selected", CARD2)],
+               indicatorbackground=[("selected", self.accent), ("!selected", CARD2)],
+               foreground=[("active", TEXT)])
+        st.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(0, 4, 0, 0),
+                     lightcolor=BG, darkcolor=BG, bordercolor=BG)
+        st.configure("TNotebook.Tab", background=CARD, foreground=MUTED, font=(FONT, 9),
+                     padding=(14, 8), borderwidth=0)
+        st.map("TNotebook.Tab",
+               background=[("selected", CARD2), ("active", LINE)],
+               foreground=[("selected", self.accent), ("active", TEXT)])
         st.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=TEXT,
-                     rowheight=26, borderwidth=0, font=(FONT, 10))
+                     rowheight=28, borderwidth=0, relief="flat", font=(FONT, 10),
+                     bordercolor=LINE, lightcolor=LINE, darkcolor=LINE)
+        st.map("Treeview", bordercolor=[("focus", LINE)])
         st.map("Treeview", background=[("selected", self.accent)], foreground=[("selected", DARK_TEXT)])
         st.configure("Treeview.Heading", background=CARD2, foreground=MUTED, relief="flat",
                      font=(FONT, 9, "bold"))
-        st.configure("TCombobox", fieldbackground=CARD, background=CARD, foreground=TEXT,
-                     arrowcolor=MUTED, borderwidth=0)
+        st.configure("TCombobox", fieldbackground=CARD2, background=CARD2, foreground=TEXT,
+                     arrowcolor=self.accent, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                     borderwidth=1, relief="flat", padding=(8, 5), arrowsize=14)
+        st.map("TCombobox",
+               fieldbackground=[("readonly", CARD2), ("active", LINE)],
+               foreground=[("readonly", TEXT)],
+               selectbackground=[("readonly", CARD2)],
+               selectforeground=[("readonly", TEXT)],
+               bordercolor=[("focus", self.accent), ("active", self.accent)])
         st.configure("TEntry", fieldbackground=CARD, foreground=TEXT, insertcolor=TEXT, borderwidth=0)
         st.configure("Horizontal.TProgressbar", background=self.accent, troughcolor=CARD2, borderwidth=0)
-        st.configure("Vertical.TScrollbar", background=CARD2, troughcolor=BG, arrowcolor=MUTED,
-                     borderwidth=0, relief="flat")
+        st.configure("Vertical.TScrollbar", background=CARD2, troughcolor=BG, arrowcolor=BG,
+                     bordercolor=BG, lightcolor=CARD2, darkcolor=CARD2,
+                     borderwidth=0, relief="flat", arrowsize=0, width=9)
+        st.map("Vertical.TScrollbar", background=[("active", LINE), ("pressed", self.accent)])
 
     def label(self, parent, text="", size=10, fg=TEXT, weight="normal", wrap=0, bg=None):
         try:
@@ -148,13 +175,23 @@ class App:
             lbl.configure(wraplength=wrap)
         return lbl
 
-    def btn(self, parent, text, command, primary=False, small=False):
-        fg = DARK_TEXT if primary else TEXT
-        bg = self.accent if primary else CARD2
-        b = tk.Button(parent, text=text, command=command, font=(FONT, 9 if small else 10),
-                      bg=bg, fg=fg, activebackground=(self.accent if primary else LINE),
-                      activeforeground=fg, relief="flat", bd=0, padx=10, pady=5,
-                      cursor="hand2", highlightthickness=0)
+    def btn(self, parent, text, command, primary=False, small=False, ghost=False):
+        """Скруглённая кнопка Aurora: яркая главная, тёмная обычная, ghost без фона."""
+        try:
+            parent_bg = parent.cget("bg")
+        except tk.TclError:
+            parent_bg = BG
+        if primary:
+            fill, hover, fg = self.accent, mix(self.accent, "#ffffff", 0.16), DARK_TEXT
+        elif ghost:
+            fill, hover, fg = parent_bg, CARD2, TEXT
+        else:
+            fill, hover, fg = CARD2, LINE, TEXT
+        b = RoundedButton(
+            parent, text, command, fill=fill, hover=hover, fg=fg,
+            height=30 if small else 35, padx=10 if small else (14 if primary else 12),
+            font=tkfont.Font(family=FONT, size=9 if small else 10),
+            parent_bg=parent_bg)
         b.pack(side="left", padx=(0, 6), pady=2)
         return b
 
@@ -264,61 +301,107 @@ class App:
         self.root.title("PocketCode Desktop %s — Аврора" % core.app_version())
         self.root.configure(bg=BG)
         self.root.option_add("*Font", (FONT, 10))
+        self.hint_buttons = []
+        self.root.bind("<Control-k>", lambda e: (self.toggle_focus(), "break")[1])
+        self.root.bind("<Control-u>", lambda e: (self.reload_from_devices(), "break")[1])
 
         shell = tk.Frame(self.root, bg=BG)
         shell.pack(fill="both", expand=True)
 
-        side = tk.Frame(shell, bg=SIDEBAR, width=222)
+        side = tk.Frame(shell, bg=SIDEBAR, width=236)
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
 
         brand = tk.Frame(side, bg=SIDEBAR)
-        brand.pack(fill="x", padx=16, pady=(18, 10))
-        self.label(brand, "PocketCode", 15, TEXT, "bold").pack(anchor="w")
-        self.label(brand, "Desktop · " + core.app_version(), 9, MUTED).pack(anchor="w")
+        brand.pack(fill="x", padx=16, pady=(8, 0))
+        logo = tk.Canvas(brand, width=34, height=34, bg=SIDEBAR, highlightthickness=0)
+        logo.pack(side="left")
+        logo.create_oval(2, 2, 32, 32, fill=self.accent, outline="")
+        logo.create_oval(8, 8, 26, 26, fill=mix(self.accent, "#000000", 0.35), outline="")
+        logo.create_oval(14, 14, 20, 20, fill="#ffffff", outline="")
+        names = tk.Frame(brand, bg=SIDEBAR)
+        names.pack(side="left", padx=(10, 0))
+        self.label(names, "PocketCode", 14, TEXT, "bold").pack(anchor="w")
+        self.label(names, "Desktop · " + core.app_version(), 8, MUTED).pack(anchor="w")
+
+        nav_wrap = tk.Frame(side, bg=SIDEBAR)
+        nav_wrap.pack(fill="both", expand=True)
+        nav_canvas = tk.Canvas(nav_wrap, bg=SIDEBAR, highlightthickness=0, bd=0)
+        nav_canvas.pack(side="left", fill="both", expand=True)
+        nav_inner = tk.Frame(nav_canvas, bg=SIDEBAR)
+        nav_win = nav_canvas.create_window((0, 0), window=nav_inner, anchor="nw")
+        nav_inner.bind("<Configure>",
+                       lambda e: nav_canvas.configure(scrollregion=nav_canvas.bbox("all")))
+        nav_canvas.bind("<Configure>",
+                        lambda e: nav_canvas.itemconfigure(nav_win, width=e.width))
+
+        def nav_wheel(event):
+            if event.num == 4 or getattr(event, "delta", 0) > 0:
+                nav_canvas.yview_scroll(-1, "units")
+            else:
+                nav_canvas.yview_scroll(1, "units")
+            return "break"
+
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            nav_canvas.bind(seq, nav_wheel)
 
         for group, items in NAV:
-            self.label(side, group.upper(), 8, MUTED, "bold").pack(anchor="w", padx=18, pady=(12, 4))
+            self.label(nav_inner, group.upper(), 8, MUTED, "bold").pack(
+                anchor="w", padx=20, pady=(5, 0))
             for key, title in items:
-                b = tk.Button(side, text="  " + title, anchor="w", font=(FONT, 10),
-                              bg=SIDEBAR, fg=TEXT, activebackground=CARD2, activeforeground=TEXT,
-                              relief="flat", bd=0, padx=10, pady=6, cursor="hand2",
-                              highlightthickness=0, command=lambda k=key: self.show(k))
-                b.pack(fill="x", padx=10, pady=1)
+                b = NavButton(nav_inner, title, lambda k=key: self.show(k), bg=SIDEBAR,
+                              fill=CARD2, hover=CARD, fg=MUTED, accent=self.accent,
+                              height=24, font=(FONT, 9))
+                b.pack(fill="x", padx=10)
+                b.bind("<MouseWheel>", nav_wheel)
+                b.bind("<Button-4>", nav_wheel)
+                b.bind("<Button-5>", nav_wheel)
                 self.nav_buttons[key] = b
 
-        self.label(side, "Синхронизация: " + ("вкл" if core.load_json(core.SYNC_CONFIG, {}).get("enabled") else "выкл"),
-                   8, MUTED).pack(side="bottom", anchor="w", padx=18, pady=10)
+        foot = tk.Frame(side, bg=SIDEBAR)
+        foot.pack(side="bottom", fill="x", padx=16, pady=6)
+        on = bool(core.load_json(core.SYNC_CONFIG, {}).get("enabled"))
+        dot = tk.Canvas(foot, width=8, height=8, bg=SIDEBAR, highlightthickness=0)
+        dot.pack(side="left")
+        dot.create_oval(1, 1, 7, 7, fill=self.accent if on else MUTED, outline="")
+        self.label(foot, "  Синхронизация: " + ("вкл" if on else "выкл"), 8, MUTED).pack(side="left")
 
         main = tk.Frame(shell, bg=BG)
         main.pack(side="left", fill="both", expand=True)
 
         head = tk.Frame(main, bg=BG)
-        head.pack(fill="x", padx=18, pady=(14, 0))
-        self.head_title = self.label(head, "Чат", 16, TEXT, "bold")
-        self.head_title.pack(side="left")
-        self.head_meta = self.label(head, "", 9, MUTED)
-        self.head_meta.pack(side="left", padx=12)
-        self.btn(head, "Обновить", self.refresh_current, small=True)
+        head.pack(fill="x", padx=24, pady=(20, 4))
+        titles = tk.Frame(head, bg=BG)
+        titles.pack(side="left", fill="x", expand=True)
+        self.head_title = self.label(titles, "Чат", 21, TEXT, "bold")
+        self.head_title.pack(anchor="w")
+        self.head_meta = self.label(titles, "", 9, MUTED)
+        self.head_meta.pack(anchor="w", pady=(3, 0))
+        self.btn(head, "Обновить", self.refresh_current, small=True).pack(
+            side="right", anchor="n")
 
         self.content = tk.Frame(main, bg=BG)
         self.content.pack(fill="both", expand=True)
 
-        bar = tk.Frame(main, bg=SIDEBAR, height=26)
+        bar = tk.Frame(main, bg=BG)
         bar.pack(fill="x", side="bottom")
-        bar.pack_propagate(False)
+        tk.Frame(bar, bg=LINE, height=1).pack(fill="x")
+        inner = tk.Frame(bar, bg=BG)
+        inner.pack(fill="x", padx=24, pady=7)
+        dot = tk.Canvas(inner, width=6, height=6, bg=BG, highlightthickness=0)
+        dot.pack(side="left")
+        dot.create_oval(1, 1, 5, 5, fill=self.accent, outline="")
         self.status_var = tk.StringVar(value="Готово")
-        tk.Label(bar, textvariable=self.status_var, bg=SIDEBAR, fg=MUTED, font=(FONT, 9),
-                 anchor="w").pack(fill="x", padx=14, pady=4)
+        tk.Label(inner, textvariable=self.status_var, bg=BG, fg=MUTED, font=(FONT, 9),
+                 anchor="w").pack(side="left", padx=(8, 0))
 
     def show(self, name):
         self.section = name
         for key, button in self.nav_buttons.items():
-            active = key == name
-            button.configure(bg=self.accent if active else SIDEBAR,
-                             fg=DARK_TEXT if active else TEXT)
+            button.set_active(key == name)
         titles = {k: t for _, items in NAV for k, t in items}
         self.head_title.configure(text=titles.get(name, name))
+        self.head_meta.configure(text="Раздел «%s» · тема Аврора" % titles.get(name, name))
         if name not in self.pages:
             frame = tk.Frame(self.content, bg=BG)
             builder = getattr(self, "build_" + name, None)
@@ -329,7 +412,7 @@ class App:
             self.pages[name] = frame
         for frame in self.pages.values():
             frame.pack_forget()
-        self.pages[name].pack(fill="both", expand=True, padx=18, pady=12)
+        self.pages[name].pack(fill="both", expand=True, padx=24, pady=(10, 12))
         hook = self.reloads.get(name)
         if hook:
             try:
@@ -352,63 +435,90 @@ class App:
         side = tk.Frame(body, bg=SIDEBAR, width=236)
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
-        self.label(side, "ЧАТЫ", 8, MUTED, "bold").pack(anchor="w", padx=14, pady=(10, 4))
-        self.sessions_wrap, self.sessions_lb = self.listbox(side, height=20)
+        head_row = tk.Frame(side, bg=SIDEBAR)
+        head_row.pack(fill="x", padx=12, pady=(10, 4))
+        self.label(head_row, "ЧАТЫ", 8, MUTED, "bold").pack(side="left")
+        self.btn(head_row, "+ Новый", self.new_chat, small=True, ghost=True).pack(side="right")
+        self.sessions_wrap, self.sessions_lb = self.listbox(side, height=18)
         self.sessions_wrap.pack(fill="both", expand=True, padx=8)
+        self.sessions_lb.configure(bg=SIDEBAR, highlightthickness=0, bd=0,
+                                   selectbackground=CARD2, selectforeground=self.accent)
         self.sessions_lb.bind("<<ListboxSelect>>", lambda e: self.pick_session())
         row = tk.Frame(side, bg=SIDEBAR)
         row.pack(fill="x", padx=8, pady=8)
-        self.btn(row, "+ Чат", self.new_chat, small=True)
-        self.btn(row, "Имя", self.rename_chat, small=True)
-        self.btn(row, "Форк", self.fork_chat, small=True)
-        self.btn(row, "Удалить", self.delete_chat, small=True)
+        self.btn(row, "Имя", self.rename_chat, small=True, ghost=True)
+        self.btn(row, "Форк", self.fork_chat, small=True, ghost=True)
+        self.btn(row, "Удалить", self.delete_chat, small=True, ghost=True)
 
         right = tk.Frame(body, bg=BG)
-        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        right.pack(side="left", fill="both", expand=True, padx=(16, 0))
 
         top = tk.Frame(right, bg=BG)
         top.pack(fill="x")
-        self.label(top, "Проект:", 9, MUTED).pack(side="left")
-        self.chat_project = ttk.Combobox(top, state="readonly", width=22, font=(FONT, 9))
-        self.chat_project.pack(side="left", padx=6)
+        self.label(top, "ПРОЕКТ", 8, MUTED, "bold").pack(side="left")
+        self.chat_project = ttk.Combobox(top, state="readonly", width=18, font=(FONT, 9))
+        self.chat_project.pack(side="left", padx=(6, 14))
         self.chat_project.bind("<<ComboboxSelected>>", lambda e: self.change_session_project())
         self.chat_provider = self.label(top, "", 9, MUTED)
-        self.chat_provider.pack(side="left", padx=10)
+        self.chat_provider.pack(side="left")
         self.mode_var = tk.StringVar(value="Агент")
         self.mode_box = ttk.Combobox(top, state="readonly", width=13, textvariable=self.mode_var,
                                      values=list(RUN_MODE.keys()), font=(FONT, 9))
         self.mode_box.pack(side="right")
 
         self.chat_wrap, self.chat_inner, self.chat_canvas = self.scroll_area(right)
-        self.chat_wrap.pack(fill="both", expand=True, pady=(8, 6))
+        self.chat_wrap.pack(fill="both", expand=True, pady=(12, 8))
+        self._chat_width = 0
+        self._chat_resize_after = None
+        self.chat_canvas.bind("<Configure>", self._chat_resized)
 
-        steps_head = tk.Frame(right, bg=BG)
+        steps_card, steps_body = card(right, bg=BG, fill=CARD, outline=LINE, padx=12, pady=8)
+        steps_card.pack(fill="x")
+        steps_head = tk.Frame(steps_body, bg=CARD)
         steps_head.pack(fill="x")
-        self.label(steps_head, "Шаги агента", 9, MUTED, "bold").pack(side="left")
-        self.steps_hint = self.label(steps_head, "пока пусто", 9, MUTED)
+        self.label(steps_head, "Шаги агента", 9, TEXT, "bold", bg=CARD).pack(side="left")
+        self.steps_hint = self.label(steps_head, "пока пусто", 9, MUTED, bg=CARD)
         self.steps_hint.pack(side="left", padx=8)
-        steps_wrap, self.steps_box = self.tbox(right, height=6)
-        steps_wrap.pack(fill="x")
+        steps_wrap, self.steps_box = self.tbox(steps_body, height=3)
+        steps_wrap.pack(fill="x", pady=(4, 0))
 
-        composer_box = tk.Frame(right, bg=BG)
-        composer_box.pack(fill="x", pady=(8, 0))
-        comp_wrap, self.composer = self.tbox(composer_box, height=3, readonly=False)
-        comp_wrap.pack(fill="x")
-        actions = tk.Frame(right, bg=BG)
-        actions.pack(fill="x", pady=(6, 0))
+        composer_card, composer_body = card(right, bg=BG, fill=CARD, outline=LINE,
+                                            padx=12, pady=10)
+        composer_card.pack(fill="x", pady=(10, 6))
+        self.composer = tk.Text(composer_body, height=2, font=(FONT, 10), bg=CARD, fg=MUTED,
+                                insertbackground=TEXT, relief="flat", bd=0, wrap="word",
+                                undo=True, highlightthickness=0)
+        self.composer.pack(fill="x")
+        self.composer.insert("1.0", COMPOSER_HINT)
+        self.composer.bind("<FocusIn>", self._composer_focus_in)
+        self.composer.bind("<FocusOut>", self._composer_focus_out)
+        actions = tk.Frame(composer_body, bg=CARD)
+        actions.pack(fill="x", pady=(8, 0))
         self.send_btn = self.btn(actions, "Отправить", self.send, primary=True)
         self.stop_btn = self.btn(actions, "Стоп", self.stop)
         self.stop_btn.configure(state="disabled")
-        self.btn(actions, "Очистить чат", self.clear_chat)
-        self.btn(actions, "Картинка", self.pick_image, small=True)
-        self.attach_label = self.label(actions, "", 8, MUTED)
+        self.btn(actions, "Очистить", self.clear_chat, small=True, ghost=True)
+        self.btn(actions, "Картинка", self.pick_image, small=True, ghost=True)
+        self.attach_label = self.label(actions, "", 8, MUTED, bg=CARD)
         self.attach_label.pack(side="left", padx=(2, 8))
-        self.btn(actions, "Только код", self.toggle_focus, small=True)
-        self.btn(actions, "Проверить обновления с устройств", self.reload_from_devices, small=True)
-        self.label(actions, "Ctrl+Enter — отправить", 8, MUTED).pack(side="right")
+        more_btn = self.btn(actions, "Ещё", self.more_menu, small=True, ghost=True)
+        more_btn.command = lambda: self.more_menu(more_btn)
+
         self.composer.bind("<Control-Return>", lambda e: (self.send(), "break")[1])
 
         self.reloads["chat"] = self.reload_chat
+
+    def _chat_resized(self, event):
+        """При изменении ширины окна пузыри пересобираются под новую ширину."""
+        if abs(event.width - getattr(self, "_chat_width", 0)) < 40:
+            return
+        first = not getattr(self, "_chat_width", 0)
+        self._chat_width = event.width
+        if first:
+            return
+        if self._chat_resize_after:
+            self.root.after_cancel(self._chat_resize_after)
+        self._chat_resize_after = self.root.after(300, self.render_chat)
 
     def reload_chat(self):
         self.reload_sessions()
@@ -425,7 +535,7 @@ class App:
         profile = core.active_profile() or {}
         text = (profile.get("model") or "провайдер не выбран") + " · " + (profile.get("base_url") or "")
         if hasattr(self, "chat_provider"):
-            self.chat_provider.configure(text=text[:70])
+            self.chat_provider.configure(text=text[:40])
         self.head_meta.configure(text="проект " + (self.project or "desktop"))
 
     def reload_sessions(self):
@@ -535,10 +645,7 @@ class App:
             child.destroy()
         messages = core.messages_for(self.session_id)
         if not messages:
-            hint = ("Начни с задачи: «сделай лендинг в теме Аврора», «найди баг в main.py», "
-                    "«поищи плагины для современных сайтов».")
-            tk.Label(self.chat_inner, text=hint, bg=BG, fg=MUTED, font=(FONT, 10),
-                     wraplength=620, justify="left").pack(anchor="w", padx=14, pady=24)
+            self.welcome()
         for m in messages[-300:]:
             text = str(m.get("text") or "")
             if m.get("image"):
@@ -552,23 +659,74 @@ class App:
         except OSError:
             self._chat_mtime = 0
 
+    def welcome(self):
+        """Пустой чат: крупный заголовок и готовые примеры вместо серой строки."""
+        self.hint_buttons = []
+        box = tk.Frame(self.chat_inner, bg=BG)
+        box.pack(anchor="w", padx=8, pady=(36, 10))
+        self.label(box, "Чем займёмся?", 22, TEXT, "bold").pack(anchor="w")
+        self.label(box, "Опиши задачу — агент прочитает файлы, запустит команды и покажет правки.",
+                   10, MUTED, wrap=560).pack(anchor="w", pady=(6, 14))
+        for hint in ("Сделай лендинг в теме Аврора",
+                     "Найди баг в main.py",
+                     "Поищи плагины для современных сайтов"):
+            chip = RoundedButton(box, hint, lambda h=hint: self.use_hint(h), fill=CARD,
+                                 hover=CARD2, fg=TEXT, parent_bg=BG, radius=10, height=36,
+                                 padx=14, anchor="w", outline=LINE, focus_color=self.accent,
+                                 font=tkfont.Font(family=FONT, size=10))
+            chip.pack(anchor="w", pady=3)
+            self.hint_buttons.append(chip)
+
+    def use_hint(self, text):
+        self.composer.delete("1.0", "end")
+        self.composer.insert("1.0", text)
+        self.composer.focus_set()
+
     def bubble(self, role, text):
         is_user = role == "user"
-        outer = tk.Frame(self.chat_inner, bg=BG)
-        outer.pack(fill="x", pady=4, padx=6)
-        width = max(360, self.chat_canvas.winfo_width() - 120)
-        card = tk.Frame(outer, bg=CARD2 if is_user else CARD, highlightthickness=1,
-                        highlightbackground=self.accent if is_user else LINE)
-        card.pack(anchor="e" if is_user else "w", fill="x",
-                  padx=(140, 0) if is_user else (0, 140))
-        tk.Label(card, text="Вы" if is_user else "PocketCode", font=(FONT, 8, "bold"),
-                 fg=self.accent if is_user else MUTED, bg=card["bg"], anchor="w").pack(
-            fill="x", padx=12, pady=(8, 0))
-        tk.Label(card, text=text[:20000], font=(FONT, 10), fg=TEXT, bg=card["bg"],
-                 justify="left", anchor="w", wraplength=width).pack(fill="x", padx=12, pady=(2, 10))
+        width = max(320, min(780, self.chat_canvas.winfo_width() - 220))
+        b = ChatBubble(
+            self.chat_inner, role, text[:20000], bg=BG,
+            fill=CARD2 if is_user else CARD,
+            outline=self.accent if is_user else LINE,
+            fg=TEXT, label_fg=self.accent if is_user else MUTED,
+            font=(FONT, 10), label_font=(FONT, 8, "bold"), max_width=width)
+        b.pack(anchor="e" if is_user else "w",
+               padx=(90, 0) if is_user else (0, 90), pady=5)
+
+    def more_menu(self, anchor=None):
+        """Меню "Ещё": открывается у кнопки, чтобы работало и с клавиатуры.
+
+        После открытия пункты выбираются стрелками, Enter или пробелом.
+        """
+        menu = tk.Menu(self.root, tearoff=0, bg=CARD, fg=TEXT, activebackground=CARD2,
+                       activeforeground=TEXT, bd=0, font=(FONT, 9))
+        menu.add_command(label="Только код", accelerator="Ctrl+K", command=self.toggle_focus)
+        menu.add_command(label="Проверить обновления с устройств", accelerator="Ctrl+U",
+                         command=self.reload_from_devices)
+        if anchor is not None:
+            x, y = anchor.winfo_rootx(), anchor.winfo_rooty() + anchor.winfo_height() + 4
+        else:
+            x, y = self.root.winfo_pointerx(), self.root.winfo_pointery()
+        try:
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
+
+    def _composer_focus_in(self, _e=None):
+        if self.get_text(self.composer) == COMPOSER_HINT:
+            self.composer.delete("1.0", "end")
+            self.composer.configure(fg=TEXT)
+
+    def _composer_focus_out(self, _e=None):
+        if not self.get_text(self.composer):
+            self.composer.insert("1.0", COMPOSER_HINT)
+            self.composer.configure(fg=MUTED)
 
     def send(self):
         text = self.get_text(self.composer)
+        if text == COMPOSER_HINT:
+            text = ""
         image = self.pending_image
         if not text and not image:
             return
@@ -854,7 +1012,7 @@ class App:
         top = tk.Frame(page, bg=BG)
         top.pack(fill="x")
         self.files_info = self.label(top, "", 9, MUTED)
-        self.files_info.pack(side="left")
+        self.files_info.pack(side="left", padx=(0, 12))
         self.btn(top, "Обновить", self.reload_files)
         self.btn(top, "Снимок проекта", lambda: self.run_bg(
             lambda: core.snapshot_project(self.project),
@@ -876,10 +1034,10 @@ class App:
         right.pack(side="left", fill="both", expand=True, padx=(12, 0))
         row = tk.Frame(right, bg=BG)
         row.pack(fill="x")
-        self.file_path = self.field(row, "", 42)
+        self.file_path = self.field(row, "", 30)
         self.btn(row, "Сохранить", self.save_file, primary=True)
         self.btn(row, "Удалить", self.delete_file)
-        self.btn(row, "Новый файл", self.new_file)
+        self.btn(row, "Новый файл", self.new_file, small=True)
         self.editor_wrap, self.editor = self.tbox(right, height=26, readonly=False)
         self.editor_wrap.pack(fill="both", expand=True, pady=(8, 0))
         self.reloads["files"] = self.reload_files
@@ -1253,7 +1411,7 @@ class App:
         top = tk.Frame(page, bg=BG)
         top.pack(fill="x")
         self.models_info = self.label(top, "", 9, MUTED)
-        self.models_info.pack(side="left")
+        self.models_info.pack(side="left", padx=(0, 14))
         self.btn(top, "Использовать", self.use_profile, primary=True)
         self.btn(top, "Удалить", self.delete_profile)
         wrap, self.models_tv = self.table(page, [("Название", 160), ("Модель", 220),
@@ -2139,11 +2297,9 @@ class App:
         self.accent_box.set(ACCENT_NAMES.get(str(s.get("accent") or "teal"), "Бирюзовый"))
         self.accent_box.pack(side="left", padx=(6, 16))
         self.label(row, "Размер шрифта", 9, MUTED).pack(side="left")
-        self.font_size = tk.Spinbox(row, from_=9, to=22, width=4, bg=CARD, fg=TEXT,
-                                    insertbackground=TEXT, relief="flat", bd=4,
-                                    highlightthickness=1, highlightbackground=LINE)
-        self.font_size.delete(0, "end")
-        self.font_size.insert(0, str(int(s.get("fontSize") or 15)))
+        self.font_size = ttk.Combobox(row, state="readonly", width=4,
+                                      values=[str(i) for i in range(9, 23)], font=(FONT, 9))
+        self.font_size.set(str(int(s.get("fontSize") or 15)))
         self.font_size.pack(side="left", padx=(6, 16))
         self.label(row, "Плотность", 9, MUTED).pack(side="left")
         self.density_box = ttk.Combobox(row, state="readonly", width=14,
@@ -2199,38 +2355,42 @@ class App:
         row1 = tk.Frame(page, bg=BG)
         row1.pack(fill="x", pady=(10, 0))
         self.label(row1, "Адрес телефона/устройства", 9, MUTED).pack(side="left")
-        self.sync_url = self.field(row1, cfg.get("phoneUrl", ""), 38)
+        self.sync_url = self.field(row1, cfg.get("phoneUrl", ""), 36)
         self.label(row1, "Токен устройства", 9, MUTED).pack(side="left")
-        self.sync_token = self.field(row1, "", 24, show="•")
-        self.label(row1, "Пароль E2E", 9, MUTED).pack(side="left")
-        self.sync_pass = self.field(row1, "", 18, show="•")
+        self.sync_token = self.field(row1, "", 22, show="•")
 
         row2 = tk.Frame(page, bg=BG)
         row2.pack(fill="x", pady=(8, 0))
+        self.label(row2, "Пароль E2E", 9, MUTED).pack(side="left")
+        self.sync_pass = self.field(row2, "", 18, show="•")
+        self.label(row2, "Интервал снимка, мин", 9, MUTED).pack(side="left")
+        self.sync_interval = ttk.Combobox(row2, state="readonly", width=6,
+                                          values=["1", "5", "10", "15", "30", "60", "120", "180"],
+                                          font=(FONT, 9))
+        self.sync_interval.set(str(int(cfg.get("intervalMin") or 15)))
+        self.sync_interval.pack(side="left", padx=(6, 0))
+
+        row3 = tk.Frame(page, bg=BG)
+        row3.pack(fill="x", pady=(8, 0))
         self.sync_vars = {}
         for key, title in (("enabled", "Включена"), ("full", "Присылать снимок"),
                            ("applyRemote", "Применять входящие пакеты")):
             var = tk.BooleanVar(value=bool(cfg.get(key, key != "enabled")))
             self.sync_vars[key] = var
-            ttk.Checkbutton(row2, text=title, variable=var).pack(side="left", padx=(0, 14))
-        self.label(row2, "Интервал снимка, мин", 9, MUTED).pack(side="left")
-        self.sync_interval = tk.Spinbox(row2, from_=1, to=180, width=5, bg=CARD, fg=TEXT,
-                                        insertbackground=TEXT, relief="flat", bd=4,
-                                        highlightthickness=1, highlightbackground=LINE)
-        self.sync_interval.delete(0, "end")
-        self.sync_interval.insert(0, str(int(cfg.get("intervalMin") or 15)))
-        self.sync_interval.pack(side="left", padx=(6, 0))
+            ttk.Checkbutton(row3, text=title, variable=var).pack(side="left", padx=(0, 14))
 
         actions = tk.Frame(page, bg=BG)
         actions.pack(fill="x", pady=(12, 0))
         self.btn(actions, "Сохранить", self.save_sync, primary=True)
         self.btn(actions, "Проверить связь", self.sync_test)
         self.btn(actions, "Отправить всё на телефон", self.sync_push_all)
-        self.btn(actions, "Показать токен для телефона", self.sync_show_token)
-        self.btn(actions, "QR-сопряжение", self.sync_show_qr)
-        self.btn(actions, "Сканер секретов", self.show_secret_scanner)
-        self.btn(actions, "Инструменты проекта", self.show_project_tools)
         self.btn(actions, "Обновить статус", self.reload_sync)
+        actions2 = tk.Frame(page, bg=BG)
+        actions2.pack(fill="x", pady=(4, 0))
+        self.btn(actions2, "Показать токен для телефона", self.sync_show_token, small=True)
+        self.btn(actions2, "QR-сопряжение", self.sync_show_qr, small=True)
+        self.btn(actions2, "Сканер секретов", self.show_secret_scanner, small=True)
+        self.btn(actions2, "Инструменты проекта", self.show_project_tools, small=True)
 
         self.sync_token_label = self.label(page, "", 9, TEXT)
         self.sync_token_label.pack(anchor="w", pady=(8, 0))
@@ -2575,14 +2735,7 @@ class App:
     # ---------- инструменты: заметки, напоминания, todo, макросы, cron, поиск, дашборд ----------
 
     def build_tools(self, page):
-        style = ttk.Style()
-        style.configure("Tools.TNotebook", background=BG, borderwidth=0)
-        style.configure("Tools.TNotebook.Tab", background=SIDEBAR, foreground=TEXT,
-                        padding=(12, 6), font=(FONT, 10))
-        style.map("Tools.TNotebook.Tab",
-                  background=[("selected", self.accent)],
-                  foreground=[("selected", DARK_TEXT)])
-        nb = ttk.Notebook(page, style="Tools.TNotebook")
+        nb = ttk.Notebook(page)
         nb.pack(fill="both", expand=True)
         for name, builder in (("Заметки", self.build_tools_notes),
                               ("Напоминания", self.build_tools_reminders),
