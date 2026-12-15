@@ -4561,6 +4561,58 @@ class ChatController(
         persist()
     }
 
+    /**
+     * Состояние Antigravity для диалога при выборе режима: "" — не проверяли, "checking",
+     * "no_linux", "no_install", "no_login", "ok", "unknown" (старый agy без --status).
+     */
+    var agStatus by mutableStateOf("")
+        private set
+    var agStatusNote by mutableStateOf("")
+        private set
+
+    /** Проверяет, установлен ли agy и выполнен ли вход (`agy login --status`). */
+    fun checkAg() {
+        if (agStatus == "checking") return
+        if (!linuxActive) { agStatus = "no_linux"; agStatusNote = ""; return }
+        agStatus = "checking"; agStatusNote = ""
+        scope.launch {
+            val found = runCatching {
+                runFull("if command -v agy >/dev/null 2>&1 || [ -x /usr/local/bin/agy ] || [ -x /usr/local/libexec/agy ] || [ -x \"\$HOME/.local/bin/agy\" ]; then echo yes; else echo no; fi", 30)
+            }.getOrDefault("no")
+            if (!found.contains("yes")) {
+                agStatus = "no_install"
+                return@launch
+            }
+            val st = runCatching {
+                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --status >/tmp/ag-status.log 2>&1 && echo __ok || echo __no; head -c 400 /tmp/ag-status.log", 90)
+            }.getOrDefault("__no")
+            if (st.contains("__ok")) {
+                agStatus = "ok"; agStatusNote = ""
+            } else {
+                val note = st.replace("__ok", "").replace("__no", "").trim()
+                // В старых версиях agy может не быть --status: тогда считаем, что вход, возможно, есть
+                if (note.contains("unknown flag", true) || note.contains("flag provided", true) || note.contains("Usage:", true)) {
+                    agStatus = "unknown"
+                } else {
+                    agStatus = "no_login"
+                    agStatusNote = note.take(300)
+                }
+            }
+        }
+    }
+
+    /** Установка Antigravity CLI в Терминале (из диалога режима). */
+    fun agInstall() = termRun(AntigravityCli.command(), 1800)
+
+    /** Вход в Antigravity в Терминале: печатает ссылку и ждёт код. */
+    fun agLogin() = termRun(AntigravityCli.loginCommand(), 600, true)
+
+    /** Выход из аккаунта Antigravity. */
+    fun agLogout() {
+        termRun(AntigravityCli.logoutCommand(), 120)
+        agStatus = "no_login"; agStatusNote = ""
+    }
+
     var ocModel by mutableStateOf(settingsStore.rawGet("ocModel") ?: "")
     private var ocContinue = settingsStore.rawGet("ocContinue|" + currentProject)?.let { it == "1" }
         ?: (if (isTab) false else settingsStore.rawGet("ocContinue") == "1")
@@ -6286,15 +6338,24 @@ class ChatController(
                 }
                 if (body.isBlank() || code != 0) {
                     lastRunFailed = true
+                    val shownErr = (body.ifBlank { evError.orEmpty() }).takeLast(1200)
+                        .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
+                        .ifBlank { "(пусто)" }
+                    val allErr = listOf(body, evError.orEmpty(), raw.toString()).joinToString("\n")
+                    val region = AntigravityCli.regionHint(allErr)
+                    val imm = AntigravityCli.immHint(allErr)
                     items += UiItem.Error(
-                        "Antigravity завершился с кодом $code.\n\n💡 Это бета-функция. Проверь по порядку: " +
-                            "1) VPN включён, страна выхода поддерживается Google; " +
-                            "2) выполнен вход: Терминал → «Antigravity: войти»; " +
-                            "3) модель из списка доступна твоему аккаунту (на бесплатном плане выбора модели нет); " +
-                            "4) CLI установлен: Терминал → «Установить Antigravity (бета)».\n\nВывод:\n" +
-                            (body.ifBlank { evError.orEmpty() }).takeLast(1200)
-                                .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
-                                .ifBlank { "(пусто)" } +
+                        when {
+                            region != null -> "Antigravity не пускает из твоего региона (403 UNSUPPORTED_LOCATION).\n\n" + region +
+                                "\n\nВывод agy:\n" + shownErr
+                            imm != null -> "agy не запускается на этом процессоре (Illegal instruction).\n\n" + imm +
+                                "\n\nВывод:\n" + shownErr
+                            else -> "Antigravity завершился с кодом $code.\n\n💡 Это бета-функция. Проверь по порядку: " +
+                                "1) VPN включён, страна выхода поддерживается Google; " +
+                                "2) выполнен вход: Терминал → «Antigravity: войти»; " +
+                                "3) модель из списка доступна твоему аккаунту (на бесплатном плане выбора модели нет); " +
+                                "4) CLI установлен: Терминал → «Установить Antigravity (бета)».\n\nВывод:\n" + shownErr
+                        } +
                             (if (lostConv) "\n\nБеседа на стороне Antigravity не найдена: следующий запрос начнёт новую." else ""),
                     )
                 } else if (at >= 0 && at < items.size) {

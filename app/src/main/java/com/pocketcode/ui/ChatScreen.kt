@@ -538,6 +538,8 @@ fun ChatScreen(
             }
             var modeMenu by remember { mutableStateOf(false) }
             var agWarn by remember { mutableStateOf(false) }
+            var agSetup by remember { mutableStateOf(false) }
+            var agRegion by remember { mutableStateOf(false) }
             Row(
                 Modifier.fillMaxWidth().tourAnchor("quick").horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -555,7 +557,8 @@ fun ChatScreen(
                                 // Antigravity — бета и работает только через VPN в неподдерживаемых странах:
                                 // сначала предупреждаем, режим включаем только после согласия
                                 if (i == 4) {
-                                    agWarn = true
+                                    vm.checkAg()
+                                    agSetup = true
                                 } else {
                                     vm.antigravityMode = false
                                     vm.openCodeMode = i == 1; vm.planMode = i == 2
@@ -581,6 +584,7 @@ fun ChatScreen(
                 } else if (vm.antigravityMode) {
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { modelDraft = vm.agModel.orEmpty(); vm.loadAgModels(); dlg = "agmodel" }, label = { Text(vm.agModel ?: "модель по умолчанию", maxLines = 1) }, leadingIcon = { Icon(AppIcons.Cpu, null, Modifier.size(16.dp)) })
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenTerminal, label = { Text("agy · бета") })
+                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { agRegion = true }, label = { Text("Регион") })
                 } else {
                     val active = vm.profiles.firstOrNull { it.id == vm.activeProfileId }
                     Box {
@@ -608,6 +612,47 @@ fun ChatScreen(
                 vm.lastPreview?.let { pv -> androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { vm.previewUrl = pv }, label = { Text("Превью") }) }
                 androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { showNewChat = true }, label = { Text("Новый чат") }, leadingIcon = { Icon(AppIcons.Plus, null, Modifier.size(16.dp)) })
             }
+            androidx.compose.runtime.LaunchedEffect(agSetup, vm.agStatus) {
+                if (agSetup && (vm.agStatus == "ok" || vm.agStatus == "unknown")) {
+                    agSetup = false
+                    agWarn = true
+                }
+            }
+            if (agSetup) androidx.compose.material3.AlertDialog(
+                onDismissRequest = { agSetup = false },
+                title = { Text(AntigravityCli.TITLE) },
+                text = {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            when (vm.agStatus) {
+                                "checking", "" -> Text("Проверяю, установлен ли Antigravity и выполнен ли вход…", style = MaterialTheme.typography.bodySmall)
+                                "no_linux" -> Text("Antigravity работает только в Linux. Включи Linux в разделе «Проекты» → Linux, потом нажми «Установить Antigravity (бета)» в Терминале.", style = MaterialTheme.typography.bodySmall)
+                                "no_install" -> {
+                                    Text("Antigravity CLI (agy) ещё не установлен.", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Что нужно сделать:\n1) установить agy — кнопка «Установить» ниже (пойдёт в Терминале);\n2) войти в Google-аккаунт — кнопка «Antigravity: войти» в Терминале: появится ссылка, её можно открыть или скопировать, и поле для кода;\n3) включить VPN в поддерживаемой стране — без него Google не пустит.\n\nУстановка займёт около 1 ГБ и пару минут. На старом ARM64 без LSE установщик сам поставит эмулятор qemu-aarch64.", style = MaterialTheme.typography.bodySmall)
+                                }
+                                "no_login" -> {
+                                    Text("Antigravity установлен, но вход в аккаунт не выполнен.", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Нажми «Войти»: в Терминале появится ссылка (её можно открыть или скопировать) и поле для кода подтверждения.\n\nНужен VPN в поддерживаемой стране. Google смотрит и на страну аккаунта (условия Google + платёжный профиль), и на IP, с которого идёт запрос; если аккаунт в Германии, а ошибка осталась — проверь страну в условиях Google и в pay.google.com." + (if (vm.agStatusNote.isNotBlank()) "\n\nОтвет agy: " + vm.agStatusNote else ""), style = MaterialTheme.typography.bodySmall)
+                                }
+                                else -> Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                },
+                confirmButton = {
+                    when (vm.agStatus) {
+                        "no_install" -> TextButton(onClick = { agSetup = false; vm.agInstall(); onOpenTerminal() }) { Text("Установить") }
+                        "no_login" -> TextButton(onClick = { agSetup = false; vm.agLogin(); onOpenTerminal() }) { Text("Войти") }
+                        "no_linux" -> TextButton(onClick = { agSetup = false }) { Text("Понятно") }
+                        else -> TextButton(onClick = { agSetup = false }) { Text("Закрыть") }
+                    }
+                },
+                dismissButton = if (vm.agStatus == "no_install" || vm.agStatus == "no_login") {
+                    { TextButton(onClick = { agSetup = false }) { Text("Отмена") } }
+                } else null,
+            )
             if (agWarn) androidx.compose.material3.AlertDialog(
                 onDismissRequest = { agWarn = false },
                 title = { Text(AntigravityCli.TITLE) },
@@ -621,6 +666,18 @@ fun ChatScreen(
                     }) { Text("Включить бету") }
                 },
                 dismissButton = { TextButton(onClick = { agWarn = false }) { Text("Отмена") } },
+            )
+            if (agRegion) androidx.compose.material3.AlertDialog(
+                onDismissRequest = { agRegion = false },
+                title = { Text("Antigravity и регион") },
+                text = {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            Text(AntigravityCli.REGION_HINT, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { agRegion = false }) { Text("Понятно") } },
             )
             val lastAnswer = vm.items.lastOrNull { it is UiItem.Assistant }?.let { (it as UiItem.Assistant).text }.orEmpty()
             if (lastAnswer.isNotBlank() && input.isBlank() && !vm.running) {
@@ -1172,6 +1229,8 @@ fun ChatScreen(
                             }
                         }
                     }
+                    Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
+                    TextButton(onClick = { vm.agLogout(); dlg = "" }) { Text("Выйти из аккаунта Antigravity") }
                 }
             },
             confirmButton = { TextButton(onClick = { vm.setAgModelValue(modelDraft.trim()); dlg = "" }) { Text("Применить") } },

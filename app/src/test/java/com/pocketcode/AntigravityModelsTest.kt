@@ -38,4 +38,38 @@ class AntigravityModelsTest {
     fun emptyOutputHasNoModels() {
         assertTrue(AntigravityCli.parseModels("").isEmpty())
     }
+
+    @Test
+    fun findsLoginUrlAndDropsTrailingPunctuation() {
+        val out = listOf(
+            "Open this URL in your browser:",
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=abc&scope=openid",
+            "Then paste the code here:",
+        ).joinToString("\n")
+        assertEquals(
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=abc&scope=openid",
+            AntigravityCli.urlFrom(out),
+        )
+        assertEquals("https://example.com/a", AntigravityCli.urlFrom("(see https://example.com/a)."))
+        assertEquals(null, AntigravityCli.urlFrom("no links here"))
+    }
+
+    @Test
+    fun explainsRegionAndCpuErrors() {
+        assertEquals(AntigravityCli.REGION_HINT, AntigravityCli.regionHint("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"))
+        assertEquals(AntigravityCli.REGION_HINT, AntigravityCli.regionHint("Your current account is not eligible ... not currently available in your location"))
+        assertEquals(AntigravityCli.REGION_HINT, AntigravityCli.regionHint("User location is not supported for the API use"))
+        assertEquals(null, AntigravityCli.regionHint("network timeout"))
+        assertTrue(AntigravityCli.immHint("bash: line 240: 31853 Illegal instruction")?.contains("qemu-aarch64") == true)
+        assertEquals(null, AntigravityCli.immHint("all good"))
+    }
+
+    @Test
+    fun regionNoteNamesEveryCheck() {
+        val note = AntigravityCli.REGION_NOTE
+        assertTrue(note.contains("policies.google.com/terms"))
+        assertTrue(note.contains("pay.google.com"))
+        assertTrue(note.contains("age-verification"))
+        assertTrue(note.contains("IP"))
+    }
 }

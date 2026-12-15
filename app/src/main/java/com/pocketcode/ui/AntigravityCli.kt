@@ -3,16 +3,19 @@ package com.pocketcode.ui
 /**
  * Google Antigravity CLI (`agy`) — терминальная версия Antigravity.
  *
- * Это бета-функция: официальный клиент рассчитан на Linux с glibc, в proot на телефоне его
+ * Это бета-функция: официальный клиент рассчитан на Linux, в proot на телефоне его
  * никто не проверял. Поэтому перед включением режима показываем предупреждение, а установка
  * идёт отдельной кнопкой в Терминале, чтобы ошибки было видно.
  *
  * Важное про доступ:
- * - Antigravity работает не во всех странах. В России и других неподдерживаемых странах
- *   нужен хороший VPN с выходом в поддерживаемой стране. Обычный «хороший для нейросетей» DNS
- *   сам по себе не помогает: Google смотрит на страну Google-аккаунта и адрес входа.
+ * - Antigravity работает не во всех странах. Google проверяет и страну аккаунта (условия
+ *   Google, платёжный профиль, возраст 18+), и IP, с которого идёт запрос. Обычный DNS
+ *   сам по себе не помогает: нужен VPN с выходом в поддерживаемой стране, а страну аккаунта
+ *   при необходимости меняют через форму Google.
  * - Бесплатный аккаунт тоже работает, но выбора модели там нет: Antigravity сам берёт
  *   модель по умолчанию. Список моделей (`agy models`) шире с подпиской Google AI Pro/Ultra.
+ * - Сборка `agy` требует инструкций ARMv8.1 (LSE). На старом ARM64 (Cortex-A53/A73 и
+ *   подобных) она падает с «Illegal instruction»; установщик тогда ставит эмулятор qemu-aarch64.
  */
 object AntigravityCli {
     const val TITLE = "Antigravity CLI (бета)"
@@ -25,17 +28,53 @@ object AntigravityCli {
 
         Бесплатный аккаунт Google тоже работает, но выбора модели там нет: Antigravity берёт модель по умолчанию. С подпиской Google AI Pro/Ultra список моделей шире.
 
-        Обычный DNS, который хорошо работает для нейросетей, ограничение не обходит: Google проверяет страну аккаунта и адрес, с которого ты входишь. VPN с выходом в поддерживаемой стране работает, но надёжнее — ключ Gemini API (modelProvider: gemini в настройках CLI).
+        Обычный DNS, который хорошо работает для нейросетей, ограничение не обходит: Google проверяет страну аккаунта (условия Google и платёжный профиль) и адрес, с которого ты входишь. VPN с выходом в поддерживаемой стране помогает, но надёжнее — ключ Gemini API (modelProvider: gemini в настройках CLI).
 
-        Официальный установщик — это bash-скрипт. На Alpine bash часто нет, поэтому установщик ставит его сам. Если agy всё равно не запускается, попробуй apk add gcompat или переключи Linux на Ubuntu в «Проекты → Linux» (скачивается отдельно).
+        Официальный установщик — это bash-скрипт. На Alpine bash часто нет, поэтому установщик ставит его сам. Если agy падает с «Illegal instruction», у процессора нет инструкций ARMv8.1 (LSE): установщик PocketCode поставит эмулятор qemu-aarch64 и запустит agy через него (медленнее). Если это не помогло — эта сборка на телефоне не работает, это бета.
     """.trimIndent()
 
     /**
-     * Ставит официальный CLI через установщик с antigravity.google и кладёт `agy` в /usr/local/bin,
-     * чтобы команда работала в Терминале и в режиме Antigravity. В конце печатает
-     * «код установки: 0» или «код установки: 1».
+     * Короткая пометка «как Google определяет регион». Показывается всегда: в диалоге режима,
+     * в окне выбора модели и в Терминале, чтобы причина была видна до ошибки, а не после.
+     */
+    val REGION_NOTE = """
+        Как Google определяет регион (смотрит при входе и при каждом запросе):
+        • страна аккаунта — страна в условиях Google: policies.google.com/terms;
+        • страна платёжного профиля — pay.google.com;
+        • возраст 18+ — myaccount.google.com/age-verification;
+        • IP-адрес, с которого идёт запрос: нужен VPN с выходом в поддерживаемой стране.
+        Если аккаунт в Германии, а ошибка осталась, — проверь страну в условиях Google и в pay.google.com, потом выйди из аккаунта и войди снова.
+    """.trimIndent()
+
+    /** Почему Google не пускает из региона и что проверить. Используется в ошибках и подсказках. */
+    val REGION_HINT = """
+        Google проверяет два условия сразу:
+        1) страна аккаунта: страна в условиях Google (policies.google.com/terms), страна платёжного профиля (pay.google.com) и возраст 18+ (myaccount.google.com/age-verification);
+        2) IP-адрес, с которого идёт запрос: страну выхода смотрят и при входе, и при каждом запросе.
+
+        Если аккаунт зарегистрирован в Германии, а ошибка осталась, причина почти всегда одна из двух: страна в условиях Google или в платёжном профиле всё ещё Россия, либо запрос уходит не через VPN (или VPN с адресом дата-центра, который Google считает прокси). Что сделать:
+        • включи VPN с выходом в поддерживаемой стране (Германия подходит) и проверь свой IP;
+        • открой policies.google.com/terms — какая там страна; если не та, отправь форму смены страны: policies.google.com/country-association-form;
+        • открой pay.google.com — страна платёжного профиля тоже должна быть поддерживаемой;
+        • выйди из аккаунта (Терминал → «Antigravity: выйти» или модель → «Выйти из аккаунта») и войди снова;
+        • после смены страны Google может пускать не сразу, а через несколько дней.
+
+        Если страна аккаунта и IP подходят, а ошибка остаётся — попробуй другой VPN или мобильный интернет.
+    """.trimIndent()
+
+    /**
+     * Ставит официальный CLI через установщик с antigravity.google, кладёт настоящий бинарник
+     * в /usr/local/libexec/agy и обёртку в /usr/local/bin/agy. На ARM64 без LSE (нет `atomics`
+     * в /proc/cpuinfo) или если прямой запуск падает с Illegal instruction, ставит qemu-aarch64
+     * и запускает agy через него. В конце печатает «код установки: 0» или «код установки: 1».
      */
     fun command(): String = SCRIPT.replace('§', '$')
+
+    /** Вход без браузера: печатает ссылку и ждёт код подтверждения в Терминале. */
+    fun loginCommand(): String = "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --no-browser"
+
+    /** Выход из аккаунта Antigravity и очистка сохранённых ключей. */
+    fun logoutCommand(): String = "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy logout"
 
     /** Одно событие потока `agy --output-format stream-json`. */
     data class Event(
@@ -97,10 +136,34 @@ object AntigravityCli {
         return out
     }
 
+    /** Первая http(s)-ссылка в выводе (например, ссылка входа из `agy login --no-browser`). */
+    fun urlFrom(output: String): String? {
+        val m = Regex("""https?://[^\s"'<>\\]+""").find(output) ?: return null
+        return m.value.trimEnd('.', ',', ';', ')', ']', '}')
+    }
+
+    /** Текст ошибки про регион/страну: возвращает объяснение или null, если это не она. */
+    fun regionHint(output: String): String? {
+        val s = output.lowercase()
+        val hit = s.contains("unsupported_location") || s.contains("location_not_eligible") ||
+            s.contains("not currently available in your location") || s.contains("user location is not supported") ||
+            s.contains("not available in your country") || s.contains("not supported in your country")
+        return if (hit) REGION_HINT else null
+    }
+
+    /** Текст ошибки про неподходящий процессор (Illegal instruction / SIGILL). */
+    fun immHint(output: String): String? {
+        val s = output.lowercase()
+        if (!(s.contains("illegal instruction") || s.contains("sigill") || s.contains("go/sigill-fail-fast"))) return null
+        return "Процессор не выполнил инструкцию, которую требует agy. Чаще всего это старый ARM64 без LSE (ARMv8.0: Cortex-A53/A73 и подобные) или x86 без AES-NI. Установщик PocketCode в этом случае ставит эмулятор qemu-aarch64: нажми «Установить Antigravity (бета)» ещё раз."
+    }
+
     // Знак § вместо $, чтобы не экранировать каждую строку скрипта.
     private val SCRIPT = """
 echo "=== Google Antigravity CLI (бета): установка ==="
 LINK=/usr/local/bin
+REAL=/usr/local/libexec/agy
+FLAG=/usr/local/libexec/agy-qemu
 MINFREE=1024000
 say() { echo ""; echo ">> §*"; }
 fail() { echo ""; echo "ОШИБКА: §*"; echo "код установки: 1"; exit 1; }
@@ -144,37 +207,93 @@ if [ -f /etc/alpine-release ] && command -v apk >/dev/null 2>&1; then
 fi
 say "2/4 скачиваю установщик с antigravity.google"
 export PATH="§HOME/.local/bin:§PATH"
-curl -fsSL --connect-timeout 20 --max-time 600 https://antigravity.google/cli/install.sh | bash -s --
+curl -fsSL --connect-timeout 20 --max-time 600 https://antigravity.google/cli/install.sh | bash -s --  > /tmp/agy-install.log 2>&1
 RC=§?
+cat /tmp/agy-install.log
 if [ "§RC" != 0 ]; then
   echo "   установщик вернул код §RC"
   echo "   В России и других неподдерживаемых странах без хорошего VPN установка часто не проходит."
   echo "   Включи VPN и нажми кнопку ещё раз."
   fail "установка Antigravity CLI не удалась."
 fi
-say "3/4 кладу agy в §LINK"
-mkdir -p "§LINK" 2>/dev/null || true
-B="§HOME/.local/bin/agy"
-[ -f "§B" ] || B=§(command -v agy)
-if [ -z "§B" ] || [ ! -f "§B" ]; then
-  fail "после установки не нашёл файл agy. Проверь вывод установщика выше."
-fi
+say "3/4 кладу agy в §REAL и делаю запуск"
+mkdir -p "§LINK" /usr/local/libexec 2>/dev/null || true
 if ! ( : > "§LINK/.agy-write" ) 2>/dev/null; then fail "нет прав писать в §LINK."; fi
 rm -f "§LINK/.agy-write"
-if ! ln -sf "§B" "§LINK/agy" 2>/dev/null; then
-  cp -f "§B" "§LINK/agy" 2>/dev/null || fail "не смог положить agy в §LINK."
-fi
-chmod 755 "§LINK/agy" 2>/dev/null || true
-say "4/4 проверяю запуск"
-if command -v timeout >/dev/null 2>&1; then
-  V=§(timeout 90 "§LINK/agy" --version 2>&1 | head -n 1)
+B="§HOME/.local/bin/agy"
+[ -f "§B" ] || B=§(command -v agy 2>/dev/null || true)
+[ -n "§B" ] && [ -f "§B" ] || fail "после установки не нашёл файл agy. Проверь вывод установщика выше."
+if grep -q "PocketCode wrapper" "§B" 2>/dev/null; then
+  [ -x "§REAL" ] || fail "agy не найден: §REAL. Удали ~/.local/bin/agy и нажми кнопку ещё раз."
 else
-  V=§("§LINK/agy" --version 2>&1 | head -n 1)
+  cp -f "§B" "§REAL" 2>/dev/null || fail "не смог скопировать agy в §REAL."
+  chmod 755 "§REAL" 2>/dev/null || true
 fi
-case "§V" in
-  *[0-9]*) echo "   запускается: §V" ;;
-  *) fail "agy не запускается: §V. В Alpine попробуй: apk add gcompat libstdc++. Если не помогло — эта сборка на телефоне не работает, это бета." ;;
-esac
+rm -f "§LINK/agy" "§FLAG"
+cat > "§LINK/agy" <<'PCWRAP'
+#!/bin/sh
+# PocketCode wrapper for Antigravity CLI: runs the real agy, through qemu-aarch64 when needed.
+REAL=/usr/local/libexec/agy
+FLAG=/usr/local/libexec/agy-qemu
+[ -x "§REAL" ] || { echo "agy не установлен: нажми «Установить Antigravity (бета)» в Терминале."; exit 127; }
+if [ -f "§FLAG" ] && command -v qemu-aarch64 >/dev/null 2>&1; then
+  exec qemu-aarch64 "§REAL" "§@"
+fi
+exec "§REAL" "§@"
+PCWRAP
+chmod 755 "§LINK/agy" 2>/dev/null || true
+if [ "§B" != "§LINK/agy" ]; then ln -sf "§LINK/agy" "§B" 2>/dev/null || true; fi
+say "4/4 проверяю запуск"
+NEEDQ=0
+if [ "§ARCH" = aarch64 ] || [ "§ARCH" = arm64 ]; then
+  FL=§(grep -m1 '^Features' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ *//')
+  echo "   процессор: §FL"
+  case "§FL" in
+    *atomics*) ;;
+    *) NEEDQ=1 ;;
+  esac
+fi
+try_ver() {
+  if command -v timeout >/dev/null 2>&1; then
+    OUT=§(timeout 120 "§@" --version 2>&1); RC=§?
+  else
+    OUT=§("§@" --version 2>&1); RC=§?
+  fi
+  FIRST=§(printf '%s\n' "§OUT" | head -n 1)
+  echo "§FIRST" | grep -q '[0-9]'
+}
+install_qemu() {
+  command -v qemu-aarch64 >/dev/null 2>&1 && return 0
+  echo "   ставлю эмулятор qemu-aarch64 (процессору не хватает LSE-инструкций ARMv8.1)…"
+  if command -v apk >/dev/null 2>&1; then
+    apk add --no-cache qemu-aarch64 >/tmp/agy-qemu.log 2>&1 || true
+  elif command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -o APT::Sandbox::User=root update -qq >/dev/null 2>&1 || true
+    apt-get -o APT::Sandbox::User=root install -y --no-install-recommends qemu-user >/dev/null 2>&1 || true
+  fi
+  command -v qemu-aarch64 >/dev/null 2>&1
+}
+FIRST=""
+if [ "§NEEDQ" = 1 ]; then FIRST="процессор без LSE (atomics)"; fi
+if [ "§NEEDQ" = 0 ] && try_ver "§REAL"; then
+  echo "   запускается: §FIRST"
+else
+  echo "   прямой запуск не сработал: §FIRST"
+  case "§ARCH" in
+    aarch64|arm64)
+      if install_qemu && try_ver qemu-aarch64 "§REAL"; then
+        touch "§FLAG"
+        echo "   agy запускается через эмулятор qemu-aarch64: §FIRST"
+      else
+        fail "agy не запускается на этом телефоне. Процессору не хватает инструкций ARMv8.1 (LSE), а эмулятор qemu-aarch64 не установился или не запустился. Это бета; попробуй другое устройство."
+      fi
+      ;;
+    *)
+      fail "agy не запускается: §FIRST. Это бета; попробуй другое устройство."
+      ;;
+  esac
+fi
 echo ""
 echo "Antigravity CLI установлен: §LINK/agy"
 echo "Дальше: «Antigravity: войти» (agy login --no-browser) и включи режим Antigravity в чате."

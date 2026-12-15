@@ -68,6 +68,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
         if (TermGuide.isDangerous(c)) danger = c else { vm.termRun(c, 600, tty); cmd = "" }
     }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(list) {
         androidx.compose.runtime.snapshotFlow { list.isScrollInProgress to list.canScrollForward }
             .collect { (inProgress, canForward) -> if (inProgress || !canForward) stick = !canForward }
@@ -112,13 +113,15 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                             AssistChip(onClick = { vm.termRun("opencode stats", 120) }, label = { Text("Статистика") })
                         }
                         Text(
-                            "Google Antigravity CLI (agy) — терминальная версия Antigravity. Это бета, на телефоне её не проверяли. Включай только с хорошим VPN, если ты в России или другой неподдерживаемой стране. Бесплатный аккаунт тоже работает, но выбора модели там нет: Antigravity берёт модель по умолчанию. Обычный DNS для нейросетей сам по себе не обходит ограничение, VPN — помогает. Установщик — bash-скрипт (bash поставится сам), нужно около 1 ГБ свободного места: архив 100 МБ, сам agy 323 МБ.",
+                            "Google Antigravity CLI (agy) — терминальная версия Antigravity. Это бета, на телефоне её не проверяли. Включай только с хорошим VPN, если ты в России или другой неподдерживаемой стране. Бесплатный аккаунт тоже работает, но выбора модели там нет: Antigravity берёт модель по умолчанию. Обычный DNS для нейросетей сам по себе не обходит ограничение, VPN — помогает. Установщик — bash-скрипт (bash поставится сам), нужно около 1 ГБ свободного места: архив 100 МБ, сам agy 323 МБ. На старом ARM64 без LSE установщик сам поставит эмулятор qemu-aarch64. Вход печатает ссылку: её можно открыть или скопировать кнопками под выводом.",
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AssistChip(onClick = { agWarn = true }, label = { Text("Установить Antigravity (бета)") })
                             AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version", 120) }, label = { Text("Версия agy") })
                             AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --no-browser", 600, true) }, label = { Text("Antigravity: войти") })
+                            AssistChip(onClick = { vm.termRun(AntigravityCli.logoutCommand(), 120) }, label = { Text("Antigravity: выйти") })
                         }
                     }
                     Text("Команды идут в ту же среду, что и у агента (Linux, если включён, иначе Android-оболочка), в папке проекта. Лимит одной команды 10 минут (кнопка «Стоп» прервёт раньше).", style = MaterialTheme.typography.bodySmall)
@@ -152,6 +155,25 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                             }
                         }
                     }
+                }
+            }
+            // Ссылка из вывода (например, вход Antigravity): открыть в браузере или скопировать
+            val lastOut = vm.term.lastOrNull()?.out.orEmpty()
+            val lastUrl = remember(lastOut) { AntigravityCli.urlFrom(lastOut) }
+            if (lastUrl != null) {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(lastUrl, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AssistChip(onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(lastUrl))
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }, label = { Text("Открыть ссылку") })
+                    AssistChip(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(lastUrl)) }, label = { Text("Копировать ссылку") })
                 }
             }
             if (!vm.termBusy && !imeOpen) {
