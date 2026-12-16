@@ -117,10 +117,12 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
+                        Text(AgUnlocker.NOTE, style = MaterialTheme.typography.labelSmall)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AssistChip(onClick = { agWarn = true }, label = { Text("Установить Antigravity (бета)") })
+                            AssistChip(onClick = { vm.agPatch() }, label = { Text("Antigravity: патч Unlocker") })
                             AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version", 120) }, label = { Text("Версия agy") })
-                            AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --no-browser", 600, true) }, label = { Text("Antigravity: войти") })
+                            AssistChip(onClick = { vm.agLogin() }, label = { Text("Antigravity: войти") })
                             AssistChip(onClick = { vm.termRun(AntigravityCli.logoutCommand(), 120) }, label = { Text("Antigravity: выйти") })
                         }
                     }
@@ -311,7 +313,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
         onDismissRequest = { agWarn = false },
         title = { Text(AntigravityCli.TITLE) },
         text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall) } },
-        confirmButton = { TextButton(onClick = { agWarn = false; vm.termRun(AntigravityCli.command(), 1800) }) { Text("Установить") } },
+        confirmButton = { TextButton(onClick = { agWarn = false; vm.agInstall() }) { Text("Установить") } },
         dismissButton = { TextButton(onClick = { agWarn = false }) { Text("Отмена") } },
     )
     if (cheat) androidx.compose.material3.AlertDialog(

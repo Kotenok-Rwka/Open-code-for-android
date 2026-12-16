@@ -15,6 +15,13 @@ import kotlinx.serialization.json.JsonPrimitive
 object OpenCode2 {
     const val DIR = "/usr/local/oc2"
     const val HOME = "/root/.oc2"
+    /** Папка настроек 2.x внутри Linux: XDG_CONFIG_HOME=$HOME/config. */
+    const val CONFIG_DIR = "/root/.oc2/config/opencode"
+    /** Правила PocketCode для OpenCode 2, подключаются через "instructions" в opencode.json. */
+    const val INSTRUCTIONS_FILE = "/root/.oc2/config/opencode/pocketcode.md"
+    /** Бесплатный поиск без ключа. Платный встроенный поиск OpenCode (хостинг) при нулевом балансе отвечает HTTP 402. */
+    const val SEARCH_PROVIDER = "exa"
+    val SEARCH_PROVIDERS = listOf("exa", "tinyfish", "tavily", "parallel", "firecrawl")
     const val FALLBACK_VERSION = "2.4.4"
     const val MIN_FREE_KB = 450000
 
@@ -26,6 +33,9 @@ object OpenCode2 {
         "opencode" to "OPENCODE_API_KEY", "opencode-go" to "OPENCODE_API_KEY", "anthropic" to "ANTHROPIC_API_KEY",
         "openai" to "OPENAI_API_KEY", "openrouter" to "OPENROUTER_API_KEY", "deepseek" to "DEEPSEEK_API_KEY",
         "google" to "GOOGLE_GENERATIVE_AI_API_KEY", "groq" to "GROQ_API_KEY",
+        // ключи провайдеров веб-поиска (websearch), если пользователь сохранил их через «Ключ OpenCode»
+        "exa" to "EXA_API_KEY", "tinyfish" to "TINYFISH_API_KEY", "tavily" to "TAVILY_API_KEY",
+        "parallel" to "PARALLEL_API_KEY", "firecrawl" to "FIRECRAWL_API_KEY",
     )
 
     /**
@@ -77,17 +87,44 @@ object OpenCode2 {
         if (key.isEmpty()) "" else "export ${envName(id)}='${key.replace("'", "")}'; "
     }
 
-    /** Конфиг с правами: чтение .env разрешено, вне проекта — всё (allowAll) или только /tmp и [granted]. */
-    fun config(allowAll: Boolean, granted: List<String>, custom: JsonObject? = null): String {
+    /**
+     * Конфиг с правами: чтение .env разрешено, вне проекта — всё (allowAll) или только /tmp и [granted].
+     * Поиск переключён на [websearch] (по умолчанию бесплатный Exa): встроенный платный поиск OpenCode
+     * при нулевом балансе отвечает HTTP 402. Подключаются и правила из [instructions].
+     */
+    fun config(allowAll: Boolean, granted: List<String>, custom: JsonObject? = null, websearch: String = SEARCH_PROVIDER): String {
         fun rule(action: String, resource: String, effect: String) =
             "{\"action\":\"$action\",\"resource\":\"" + resource.replace("\\", "").replace("\"", "") + "\",\"effect\":\"$effect\"}"
         val rules = mutableListOf(rule("read", "*.env", "allow"), rule("read", "*.env.*", "allow"))
         rules += rule("external_directory", "*", if (allowAll) "allow" else "ask")
         if (!allowAll) (listOf("/tmp", "/tmp/*") + granted.flatMap { it.split(", ") }).distinct().forEach { rules += rule("external_directory", it, "allow") }
         val own = providers(custom)
+        val search = websearch.trim().lowercase().takeIf { it in SEARCH_PROVIDERS } ?: SEARCH_PROVIDER
         return "{\"\$schema\":\"https://opencode.ai/config.json\",\"permissions\":[" + rules.joinToString(",") + "]" +
+            ",\"websearch\":{\"provider\":\"$search\"}" +
+            ",\"instructions\":[\"$INSTRUCTIONS_FILE\"]" +
             (if (own.isEmpty()) "" else ",\"providers\":$own") + "}"
     }
+
+    /**
+     * Правила PocketCode для OpenCode 2. В `opencode run` встроенный инструмент question отменяется:
+     * ответить ему некому, и модель получает ошибку. Поэтому вопросы идут карточками PocketCode
+     * (блок QUESTIONS), а поиск настроен на бесплатный Exa, а не на платный хостинг OpenCode.
+     */
+    fun instructions(): String = """
+# PocketCode
+
+- Инструмент `question` в этом запуске не работает: ответить на него некому, вызов падает с ошибкой. Не вызывай его.
+- Нужно уточнить у пользователя — напиши в конце ответа блок без обёртки ``` и без текста после него:
+QUESTIONS
+TAG: тема
+Q: вопрос
+- вариант
+- вариант
+/QUESTIONS
+До 3 вопросов, 2-4 варианта, на языке пользователя. Приложение сразу покажет карточку, а ответ придёт следующим сообщением. Спрашивай только когда без ответа можно сделать не то; «продолжить?» не спрашивай.
+- `websearch` работает через бесплатный Exa. Если поиск вернул ошибку (HTTP 402, 401, 429), не повторяй тот же запрос: открой известный адрес через `webfetch` или скажи пользователю, чего не хватает.
+""".trimIndent()
 
     private val SCRIPT = """
 echo "=== OpenCode 2: установка ==="

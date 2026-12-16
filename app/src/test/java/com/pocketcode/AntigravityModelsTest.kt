@@ -1,5 +1,6 @@
 package com.pocketcode
 
+import com.pocketcode.ui.AgUnlocker
 import com.pocketcode.ui.AntigravityCli
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -71,5 +72,55 @@ class AntigravityModelsTest {
         assertTrue(note.contains("pay.google.com"))
         assertTrue(note.contains("age-verification"))
         assertTrue(note.contains("IP"))
+    }
+
+    @Test
+    fun unlockerPatchRenamesIneligibleInPlace() {
+        val f = java.io.File.createTempFile("agy-patch", ".bin")
+        try {
+            val src = ByteArray(1024) { 0x7f } + "xxineligibleyyineligible_tierszz".toByteArray() + byteArrayOf(0, 1, 2)
+            f.writeBytes(src)
+            assertEquals(AgUnlocker.Result.Patched(2), AgUnlocker.patchFile(f))
+            val out = f.readBytes()
+            assertEquals(src.size, out.size)
+            val text = String(out, Charsets.ISO_8859_1)
+            assertTrue(text.contains("xxinexigibleyyinexigible_tierszz"))
+            assertTrue(!text.contains("ineligible"))
+            assertEquals(AgUnlocker.Result.AlreadyPatched, AgUnlocker.patchFile(f))
+            assertEquals(src.size.toLong(), f.length())
+        } finally {
+            f.delete()
+        }
+    }
+
+    @Test
+    fun unlockerPatchHandlesChunkBoundaryAndMissingSignature() {
+        val f = java.io.File.createTempFile("agy-patch-edge", ".bin")
+        try {
+            val head = ByteArray((1 shl 20) - 5) { 'a'.code.toByte() }
+            val data = head + "ineligible".toByteArray() + " tail".toByteArray()
+            f.writeBytes(data)
+            assertEquals(AgUnlocker.Result.Patched(1), AgUnlocker.patchFile(f))
+            assertEquals(data.size.toLong(), f.length())
+            val text = String(f.readBytes(), Charsets.ISO_8859_1)
+            assertTrue(text.endsWith("inexigible tail"))
+            val empty = java.io.File.createTempFile("agy-patch-none", ".bin")
+            try {
+                empty.writeText("no signature here")
+                assertEquals(AgUnlocker.Result.SignatureMissing, AgUnlocker.patchFile(empty))
+            } finally {
+                empty.delete()
+            }
+        } finally {
+            f.delete()
+        }
+    }
+
+    @Test
+    fun unlockerNoteNamesSourceAndLimits() {
+        assertTrue(AgUnlocker.NOTE.contains("github.com/confeden/Antigravity"))
+        assertTrue(AgUnlocker.LINK.startsWith("https://github.com/confeden/Antigravity"))
+        assertTrue(AgUnlocker.NOTE.contains("inexigible"))
+        assertTrue(AgUnlocker.NOTE.contains("VPN"))
     }
 }

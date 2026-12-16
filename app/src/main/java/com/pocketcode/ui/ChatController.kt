@@ -4544,6 +4544,7 @@ class ChatController(
         agModelsNote = ""
         scope.launch {
             val raw = runCatching {
+                withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
                 runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy models 2>&1", 90)
             }.getOrDefault("")
             agModelList = AntigravityCli.parseModels(raw)
@@ -4583,6 +4584,7 @@ class ChatController(
                 agStatus = "no_install"
                 return@launch
             }
+            withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
             val st = runCatching {
                 runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --status >/tmp/ag-status.log 2>&1 && echo __ok || echo __no; head -c 400 /tmp/ag-status.log", 90)
             }.getOrDefault("__no")
@@ -4601,11 +4603,59 @@ class ChatController(
         }
     }
 
-    /** Установка Antigravity CLI в Терминале (из диалога режима). */
-    fun agInstall() = termRun(AntigravityCli.command(), 1800)
+    /** Настоящий бинарник agy внутри Linux (обёртка в /usr/local/bin/agy зовёт его). */
+    private fun agRealFile(): File? = if (linuxActive) File(linuxEnv.rootfs, "usr/local/libexec/agy").takeIf { it.isFile } else null
+
+    /**
+     * Применяет патч AI Unlocker к agy, если он ещё не применён или agy обновился
+     * (файл новее отметки /usr/local/libexec/agy-unlocker.stamp). Возвращает null, если
+     * agy не установлен или патч уже свежий и force = false.
+     */
+    private fun agEnsurePatch(force: Boolean = false): AgUnlocker.Result? {
+        val bin = agRealFile() ?: return null
+        val stamp = File(linuxEnv.rootfs, "usr/local/libexec/agy-unlocker.stamp")
+        if (!force && stamp.isFile && stamp.lastModified() >= bin.lastModified()) return null
+        val res = AgUnlocker.patchFile(bin)
+        if (res !is AgUnlocker.Result.Failed) runCatching { stamp.writeText("AI Unlocker patch: ineligible -> inexigible\n") }
+        return res
+    }
+
+    /** Установка Antigravity CLI в Терминале (из диалога режима). После установки ставит патч AI Unlocker. */
+    fun agInstall() {
+        termRun(AntigravityCli.command(), 1800)
+        scope.launch {
+            while (termBusy) kotlinx.coroutines.delay(1000)
+            withContext(Dispatchers.IO) { runCatching { agEnsurePatch(force = true) } }
+            agStatus = ""
+        }
+    }
 
     /** Вход в Antigravity в Терминале: печатает ссылку и ждёт код. */
-    fun agLogin() = termRun(AntigravityCli.loginCommand(), 600, true)
+    fun agLogin() {
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
+            termRun(AntigravityCli.loginCommand(), 600, true)
+        }
+    }
+
+    /** Кнопка «Патч AI Unlocker» в Терминале: применяет патч и показывает результат. */
+    fun agPatch() {
+        val e = TermEntry("Патч AI Unlocker (agy)")
+        term += e
+        while (term.size > 60) term.removeAt(0)
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { agEnsurePatch(force = true) }.getOrNull() }
+            e.out = when (r) {
+                null -> "agy не установлен: сначала нажми «Установить Antigravity (бета)»."
+                is AgUnlocker.Result.Patched -> "Патч AI Unlocker применён: ineligible -> inexigible (${r.count}). Клиентская проверка доступности аккаунта в agy отключена."
+                is AgUnlocker.Result.AlreadyPatched -> "Патч AI Unlocker уже применён."
+                is AgUnlocker.Result.SignatureMissing -> "В этой версии agy не нашлась строка ineligible: патч не применён (возможно, Google уже поменял проверку)."
+                is AgUnlocker.Result.Failed -> "Не удалось применить патч: ${r.reason}"
+            }
+            e.code = if (r is AgUnlocker.Result.Patched || r is AgUnlocker.Result.AlreadyPatched) 0 else 1
+            e.done = true
+        }
+    }
 
     /** Выход из аккаунта Antigravity. */
     fun agLogout() {
@@ -5390,10 +5440,21 @@ class ChatController(
         return OpenCode2.keyEnv(keys, ocModel) + OpenCode2.customKeyEnv(ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject)
     }
 
+    /** Провайдер веб-поиска OpenCode 2: по умолчанию бесплатный Exa, платный хостинг OpenCode не используется. */
+    var ocSearch by mutableStateOf(settingsStore.rawGet("ocSearch")?.takeIf { it in OpenCode2.SEARCH_PROVIDERS } ?: OpenCode2.SEARCH_PROVIDER)
+        private set
+    fun setOcSearchValue(v: String) { ocSearch = v; settingsStore.rawPut("ocSearch", v) }
+
     private fun writeOc2Config() {
-        val f = File(linuxEnv.rootfs, OpenCode2.HOME.removePrefix("/") + "/config/opencode/opencode.json")
-        f.parentFile?.mkdirs()
-        f.writeText(OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject))
+        val dir = File(linuxEnv.rootfs, OpenCode2.CONFIG_DIR.removePrefix("/"))
+        dir.mkdirs()
+        val f = File(dir, "opencode.json")
+        val cfg = OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject, ocSearch)
+        // Пишем только при изменении: иначе OpenCode каждый раз считает настройки новыми
+        if (runCatching { f.readText() }.getOrNull() != cfg) f.writeText(cfg)
+        val ins = File(dir, "pocketcode.md")
+        val text = OpenCode2.instructions()
+        if (runCatching { ins.readText() }.getOrNull() != text) ins.writeText(text)
     }
 
     /** Прокси для программ в Linux (OpenCode, терминал): http://host:port */
@@ -6156,6 +6217,20 @@ class ChatController(
                     return@launch
                 }
                 val text = buf.toString()
+                // Вопросы OpenCode приходят текстовым блоком QUESTIONS: показываем карточку, как в обычном чате
+                if (code == 0) withContext(Dispatchers.Main) { convertQuestionCards() }
+                if (text.contains("Web search request failed") || text.contains("Web search authentication failed") || text.contains("Web search rate limited")) {
+                    items += UiItem.Notice(
+                        if (Regex("HTTP\\s*402").containsMatchIn(text)) {
+                            "Поиск OpenCode: встроенный поиск OpenCode платный (0,01 \$ за запрос), при нулевом балансе он отвечает HTTP 402. PocketCode настраивает бесплатный поиск (Exa) — он применяется со следующего запроса. Если ошибка повторилась, проверь VPN/прокси или ключ поиска в «Ключ OpenCode»."
+                        } else {
+                            "Поиск OpenCode не сработал. PocketCode использует бесплатный поиск Exa (другой провайдер выбирается в настройках OpenCode). Если ошибка осталась, проверь VPN/прокси или ключ поиска."
+                        },
+                    )
+                }
+                if (text.contains("cannot ask the user questions")) {
+                    items += UiItem.Notice("OpenCode не может задать вопрос своим инструментом в этом режиме: ответить ему некому. PocketCode подсказывает модели спрашивать карточкой — повтори запрос или напиши «задай вопрос карточкой».")
+                }
                 if (code != 0 && ocSessionId != null && OcSessionPick.isMissing(text)) {
                     ocSessionId = null; ocSessionTitle = ""; setOcContinue(false)
                     persist()
@@ -6288,6 +6363,7 @@ class ChatController(
         job = scope.launch {
             var proc: Process? = null
             try {
+                withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
                 val pb = linuxShell.builder(cmd, workspace.root).redirectErrorStream(true)
                 val p = pb.start()
                 proc = p

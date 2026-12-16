@@ -629,7 +629,7 @@ fun ChatScreen(
                                 "no_linux" -> Text("Antigravity работает только в Linux. Включи Linux в разделе «Проекты» → Linux, потом нажми «Установить Antigravity (бета)» в Терминале.", style = MaterialTheme.typography.bodySmall)
                                 "no_install" -> {
                                     Text("Antigravity CLI (agy) ещё не установлен.", style = MaterialTheme.typography.bodyMedium)
-                                    Text("Что нужно сделать:\n1) установить agy — кнопка «Установить» ниже (пойдёт в Терминале);\n2) войти в Google-аккаунт — кнопка «Antigravity: войти» в Терминале: появится ссылка, её можно открыть или скопировать, и поле для кода;\n3) включить VPN в поддерживаемой стране — без него Google не пустит.\n\nУстановка займёт около 1 ГБ и пару минут. На старом ARM64 без LSE установщик сам поставит эмулятор qemu-aarch64.", style = MaterialTheme.typography.bodySmall)
+                                    Text("Что нужно сделать:\n1) установить agy — кнопка «Установить» ниже (пойдёт в Терминале);\n2) войти в Google-аккаунт — кнопка «Antigravity: войти» в Терминале: появится ссылка, её можно открыть или скопировать, и поле для кода;\n3) включить VPN в поддерживаемой стране — без него Google не пустит.\n\nУстановка займёт около 1 ГБ и пару минут. На старом ARM64 без LSE установщик сам поставит эмулятор qemu-aarch64. После установки PocketCode сам применит патч AI Unlocker (снимет клиентскую проверку доступности аккаунта в agy).", style = MaterialTheme.typography.bodySmall)
                                 }
                                 "no_login" -> {
                                     Text("Antigravity установлен, но вход в аккаунт не выполнен.", style = MaterialTheme.typography.bodyMedium)
@@ -638,6 +638,7 @@ fun ChatScreen(
                                 else -> Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall)
                             }
                             Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
+                            Text(AgUnlocker.NOTE, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 },
@@ -674,6 +675,7 @@ fun ChatScreen(
                     androidx.compose.foundation.text.selection.SelectionContainer {
                         Column(Modifier.verticalScroll(rememberScrollState())) {
                             Text(AntigravityCli.REGION_HINT, style = MaterialTheme.typography.bodySmall)
+                            Text(AgUnlocker.NOTE, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 },

@@ -49,6 +49,29 @@ class OpenCode2Test {
     }
 
     @Test
+    fun freeWebSearchAndInstructionsAreInConfig() {
+        val obj = Json.parseToJsonElement(OpenCode2.config(true, emptyList())) as kotlinx.serialization.json.JsonObject
+        val ws = obj["websearch"] as kotlinx.serialization.json.JsonObject
+        assertEquals("exa", (ws["provider"] as kotlinx.serialization.json.JsonPrimitive).content)
+        val ins = obj["instructions"] as kotlinx.serialization.json.JsonArray
+        assertEquals(OpenCode2.INSTRUCTIONS_FILE, (ins.first() as kotlinx.serialization.json.JsonPrimitive).content)
+        assertTrue(OpenCode2.config(true, emptyList(), null, "tavily").contains("\"websearch\":{\"provider\":\"tavily\"}"))
+        // чужое или неизвестное значение не попадает в конфиг: остаётся бесплатный Exa
+        assertTrue(OpenCode2.config(true, emptyList(), null, "bad\"provider").contains("\"provider\":\"exa\""))
+    }
+
+    @Test
+    fun instructionsGiveQuestionCardAndWebSearchRules() {
+        val s = OpenCode2.instructions()
+        assertTrue(s.contains("`question`") && s.contains("Не вызывай"))
+        assertTrue(s.contains("`websearch`") && s.contains("Exa"))
+        val parsed = com.pocketcode.ui.parseQuestionCards(s)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.questions.size)
+        assertEquals(2, parsed.questions[0].options.size)
+    }
+
+    @Test
     fun warnsOnlyForFreeModelWithLogin() {
         assertNotNull(OpenCode2.freeModelWarning(listOf("opencode"), ""))
         assertNotNull(OpenCode2.freeModelWarning(listOf("opencode-go"), "opencode/big-pickle"))

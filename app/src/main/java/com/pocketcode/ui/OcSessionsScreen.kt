@@ -28,7 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /** Беседы, которые ведёт OpenCode внутри Linux: выбрать, продолжить, удалить. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Unit, settings: Boolean = false) {
     var confirmDelete by remember { mutableStateOf<ChatController.OcSession?>(null) }
@@ -265,6 +265,20 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                     )
                     Button(onClick = { keyMsg = vm.ocAuthSet(provider, key); key = "" }, enabled = key.isNotBlank()) { Text("Сохранить ключ") }
                     keyMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Поиск в интернете (websearch)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Встроенный поиск OpenCode платный (0,01 \$ за запрос) и при нулевом балансе отвечает ошибкой 402. PocketCode переключает поиск на выбранного провайдера: Exa и TinyFish работают без ключа. Ключ провайдера (exa, tinyfish, tavily, parallel, firecrawl) можно сохранить в «Ключ OpenCode» выше.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OpenCode2.SEARCH_PROVIDERS.forEach { id ->
+                            androidx.compose.material3.FilterChip(selected = vm.ocSearch == id, onClick = { vm.setOcSearchValue(id) }, label = { Text(id) })
+                        }
+                    }
                 }
             }
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
