@@ -332,6 +332,18 @@ fun ChatScreen(
                                     }
                                 }
                                 if (item is UiItem.Error && !vm.running && !vm.isErrorDismissed(i)) {
+                                    if (vm.agVerifyUrl.isNotBlank() && item === vm.items.lastOrNull { it is UiItem.Error }) {
+                                        TextButton(onClick = {
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(vm.agVerifyUrl))
+                                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                )
+                                            }
+                                        }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                                            Text("Пройти проверку в браузере", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
                                     TextButton(onClick = { adviceText = item.text; dlg = "advice" }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
                                         Text("Что делать?", style = MaterialTheme.typography.labelMedium)
                                     }

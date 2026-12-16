@@ -4571,6 +4571,10 @@ class ChatController(
     var agStatusNote by mutableStateOf("")
         private set
 
+    /** Ссылка проверки аккаунта Google из последней ошибки Antigravity (пусто — ссылки нет). */
+    var agVerifyUrl by mutableStateOf("")
+        private set
+
     /** Проверяет, установлен ли agy и выполнен ли вход (`agy login --status`). */
     fun checkAg() {
         if (agStatus == "checking") return
@@ -4603,8 +4607,20 @@ class ChatController(
         }
     }
 
-    /** Настоящий бинарник agy внутри Linux (обёртка в /usr/local/bin/agy зовёт его). */
-    private fun agRealFile(): File? = if (linuxActive) File(linuxEnv.rootfs, "usr/local/libexec/agy").takeIf { it.isFile } else null
+    /**
+     * Настоящий бинарник agy внутри Linux: обёртка в /usr/local/bin/agy зовёт /usr/local/libexec/agy.
+     * Если agy ставили вручную официальным установщиком (без кнопки PocketCode), патчим ~/.local/bin/agy.
+     */
+    private fun agRealFile(): File? {
+        if (!linuxActive) return null
+        File(linuxEnv.rootfs, "usr/local/libexec/agy").takeIf { it.isFile }?.let { return it }
+        val manual = File(linuxEnv.rootfs, "root/.local/bin/agy")
+        if (!manual.isFile) return null
+        val head = runCatching {
+            manual.inputStream().use { ins -> val b = ByteArray(2048); val n = ins.read(b); String(b, 0, maxOf(n, 0), Charsets.ISO_8859_1) }
+        }.getOrDefault("")
+        return manual.takeIf { !head.contains("PocketCode wrapper") }
+    }
 
     /**
      * Применяет патч AI Unlocker к agy, если он ещё не применён или agy обновился
@@ -4622,6 +4638,7 @@ class ChatController(
 
     /** Установка Antigravity CLI в Терминале (из диалога режима). После установки ставит патч AI Unlocker. */
     fun agInstall() {
+        agVerifyUrl = ""
         termRun(AntigravityCli.command(), 1800)
         scope.launch {
             while (termBusy) kotlinx.coroutines.delay(1000)
@@ -4632,6 +4649,7 @@ class ChatController(
 
     /** Вход в Antigravity в Терминале: печатает ссылку и ждёт код. */
     fun agLogin() {
+        agVerifyUrl = ""
         scope.launch {
             withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
             termRun(AntigravityCli.loginCommand(), 600, true)
@@ -4659,6 +4677,7 @@ class ChatController(
 
     /** Выход из аккаунта Antigravity. */
     fun agLogout() {
+        agVerifyUrl = ""
         termRun(AntigravityCli.logoutCommand(), 120)
         agStatus = "no_login"; agStatusNote = ""
     }
@@ -6343,6 +6362,7 @@ class ChatController(
         items += UiItem.User(prompt, 0, System.currentTimeMillis())
         val reply = UiItem.Assistant("⏳ Antigravity (бета) думает… Первый ответ может идти минуту.", System.currentTimeMillis())
         items += reply
+        agVerifyUrl = ""
         running = true
         lastRunFailed = false
         persist()
@@ -6358,7 +6378,7 @@ class ChatController(
         // Модель из списка `agy models`; без выбора agy берёт модель по умолчанию.
         val model = agModel?.filter { it.isLetterOrDigit() || it in "-_./:" }?.takeIf { it.isNotEmpty() }
             ?.let { "--model " + it + " " } ?: ""
-        val cmd = proxyEnv() + "agy --output-format stream-json " + model + resume + "-p " + q
+        val cmd = proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + model + resume + "-p " + q
         val myRun = ++runId
         job = scope.launch {
             var proc: Process? = null
@@ -6418,10 +6438,23 @@ class ChatController(
                         .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
                         .ifBlank { "(пусто)" }
                     val allErr = listOf(body, evError.orEmpty(), raw.toString()).joinToString("\n")
+                    val verify = AntigravityCli.verifyHint(allErr)
                     val region = AntigravityCli.regionHint(allErr)
                     val imm = AntigravityCli.immHint(allErr)
+                    var verifyLink = ""
+                    if (verify != null) {
+                        verifyLink = AntigravityCli.validationUrl(allErr)
+                            ?: withContext(Dispatchers.IO) {
+                                runCatching { AntigravityCli.verificationUrlFromLogs(File(linuxEnv.rootfs, "root")) }.getOrNull()
+                            }.orEmpty()
+                        agVerifyUrl = verifyLink
+                    }
                     items += UiItem.Error(
                         when {
+                            verify != null -> "Antigravity: Google требует подтвердить аккаунт (Verification Required).\n\n" + verify +
+                                (if (verifyLink.isNotBlank()) "\n\nСсылка для подтверждения:\n" + verifyLink
+                                else "\n\nСсылка не нашлась в выводе и логе agy. Нажми в Терминале «Antigravity: войти» — agy покажет ссылку проверки.") +
+                                "\n\nВывод agy:\n" + shownErr
                             region != null -> "Antigravity не пускает из твоего региона (403 UNSUPPORTED_LOCATION).\n\n" + region +
                                 "\n\nВывод agy:\n" + shownErr
                             imm != null -> "agy не запускается на этом процессоре (Illegal instruction).\n\n" + imm +

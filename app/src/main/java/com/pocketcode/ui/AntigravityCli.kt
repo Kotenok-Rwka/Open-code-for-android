@@ -1,5 +1,7 @@
 package com.pocketcode.ui
 
+import java.io.File
+
 /**
  * Google Antigravity CLI (`agy`) — терминальная версия Antigravity.
  *
@@ -62,6 +64,17 @@ object AntigravityCli {
         • после смены страны Google может пускать не сразу, а через несколько дней.
 
         Если страна аккаунта и IP подходят, а ошибка остаётся — попробуй другой VPN или мобильный интернет.
+    """.trimIndent()
+
+    /** Текст ошибки про проверку аккаунта Google (403 VALIDATION_REQUIRED / Verification Required). */
+    val VERIFY_HINT = """
+        Google требует подтвердить аккаунт (403 VALIDATION_REQUIRED, «Verification Required»). Это проверка на стороне Google, а не сбой установки: патч AI Unlocker её не снимает, VPN и выбор модели тут ни при чём.
+
+        Что сделать:
+        • открой ссылку подтверждения в браузере под тем же Google-аккаунтом — лучше на телефоне или планшете, где этот аккаунт уже добавлен;
+        • если на странице есть «Попробовать другой способ», выбери проверку на устройстве, QR или видео-селфи: SMS на короткий номер Google часто не доходит;
+        • после подтверждения подожди 5–10 минут, затем выйди из аккаунта (Терминал → «Antigravity: выйти») и войди снова (Терминал → «Antigravity: войти»);
+        • если ошибка осталась — отзови доступ Antigravity на myaccount.google.com/permissions, подожди 15 минут и войди заново. Если Google снова требует проверку, попробуй другой личный Google-аккаунт: известная ошибка Google — результат проверки не сохраняется.
     """.trimIndent()
 
     /**
@@ -151,6 +164,120 @@ object AntigravityCli {
             s.contains("not currently available in your location") || s.contains("user location is not supported") ||
             s.contains("not available in your country") || s.contains("not supported in your country")
         return if (hit) REGION_HINT else null
+    }
+
+    /** Ссылка проверки аккаунта, если ошибка про неё; null для остальных ошибок. */
+    fun verifyHint(output: String): String? {
+        val s = output.lowercase()
+        val hit = s.contains("verification required") || s.contains("validation_required") ||
+            s.contains("verify your account") || s.contains("complete verification") ||
+            s.contains("validation required")
+        return if (hit) VERIFY_HINT else null
+    }
+
+    /**
+     * Ссылка подтверждения аккаунта Google (validation_url / validationUrl / ValidationURL)
+     * из вывода agy или его лога. Понимает JSON, JSON внутри строки (с экранированием) и
+     * голую Go-структуру. Ссылка принимается только на google.com по https.
+     */
+    fun validationUrl(text: String): String? {
+        val lower = text.lowercase()
+        var best: String? = null
+        var from = 0
+        while (true) {
+            val at = lower.indexOf("validation", from)
+            if (at < 0) break
+            from = at + 1
+            val keyLen = when {
+                lower.startsWith("validation_url", at) && !isWordAt(lower, at + "validation_url".length) -> "validation_url".length
+                lower.startsWith("validationurl", at) && !isWordAt(lower, at + "validationurl".length) -> "validationurl".length
+                else -> continue
+            }
+            val after = at + keyLen
+            // После ключа идёт `": "` (JSON) или `=`; у поля validation_url_link_text значения-ссылки нет.
+            val head = text.substring(after, minOf(text.length, after + 24))
+            val sep = head.indexOfFirst { it == ':' || it == '=' }
+            if (sep < 0) continue
+            val restStart = after + sep + 1
+            val rest = text.substring(restStart, minOf(text.length, restStart + 2048))
+            val urlAt = rest.indexOf("https://")
+            if (urlAt < 0) continue
+            var end = urlAt
+            while (end < rest.length && !rest[end].isWhitespace() && rest[end] !in "\"'<>()[]{},") end++
+            var token = rest.substring(urlAt, end).trimEnd('\\', '.', ';')
+            token = unescapeJson(unescapeJson(token))
+            if (isGooglePage(token)) best = token
+        }
+        return best
+    }
+
+    /**
+     * Ссылка подтверждения из свежего лога agy (`~/.gemini/antigravity-cli/log/cli-*.log`).
+     * В stream-json agy часто печатает только «Verification Required», а полная ссылка остаётся в логе.
+     */
+    fun verificationUrlFromLogs(home: File, now: Long = System.currentTimeMillis(), maxAgeMs: Long = 30 * 60_000L): String? {
+        val dirs = listOf(
+            File(home, ".gemini/antigravity-cli/log"),
+            File(home, ".gemini/antigravity/log"),
+        )
+        for (dir in dirs) {
+            val logs = dir.listFiles { f -> f.isFile && f.name.startsWith("cli-") && f.name.endsWith(".log") }
+                ?.sortedByDescending { it.lastModified() }.orEmpty()
+            for (f in logs.take(2)) {
+                if (now - f.lastModified() > maxAgeMs) continue
+                val text = runCatching {
+                    java.io.RandomAccessFile(f, "r").use { raf ->
+                        val len = raf.length()
+                        val start = maxOf(0L, len - 262_144L)
+                        raf.seek(start)
+                        val buf = ByteArray((len - start).toInt())
+                        raf.readFully(buf)
+                        String(buf, Charsets.UTF_8)
+                    }
+                }.getOrNull() ?: continue
+                validationUrl(text)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun isWordAt(s: String, at: Int): Boolean = at < s.length && (s[at].isLetterOrDigit() || s[at] == '_')
+
+    /** Снимает JSON-экранирование (\u0026, \/, \") один раз. */
+    private fun unescapeJson(s: String): String {
+        if ('\\' !in s) return s
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length) {
+                val n = s[i + 1]
+                if (n == 'u' && i + 6 <= s.length) {
+                    val code = s.substring(i + 2, i + 6).toIntOrNull(16)
+                    if (code != null) { sb.append(code.toChar()); i += 6; continue }
+                }
+                when (n) {
+                    'n' -> sb.append('\n')
+                    'r' -> sb.append('\r')
+                    't' -> sb.append('\t')
+                    'b' -> sb.append('\b')
+                    'f' -> sb.append('\u000C')
+                    else -> sb.append(n)
+                }
+                i += 2
+                continue
+            }
+            sb.append(c); i++
+        }
+        return sb.toString()
+    }
+
+    /** Только страница Google по https: ссылка приходит из лога, чужие адреса открывать нельзя. */
+    private fun isGooglePage(url: String): Boolean {
+        if (!url.startsWith("https://")) return false
+        if (url.substringAfter("https://").substringBefore('/').contains('@')) return false
+        val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase() ?: return false
+        return host == "google.com" || host.endsWith(".google.com")
     }
 
     /** Текст ошибки про неподходящий процессор (Illegal instruction / SIGILL). */

@@ -117,6 +117,62 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun recognizesVerificationRequired() {
+        assertTrue(AntigravityCli.verifyHint("Verification Required")?.contains("VALIDATION_REQUIRED") == true)
+        assertTrue(AntigravityCli.verifyHint("""{"error":{"details":[{"reason":"VALIDATION_REQUIRED"}]}}""") != null)
+        assertTrue(AntigravityCli.verifyHint("Eligibility check failed: Verify your account to continue.") != null)
+        assertEquals(null, AntigravityCli.verifyHint("network timeout"))
+    }
+
+    @Test
+    fun readsVerificationLinkFromJsonAndPlainText() {
+        val json = """{"reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://accounts.google.com/signin/continue?sarp=1\u0026continue=https%3A%2F%2Fx\u0026plt=AKgn"}}"""
+        assertEquals(
+            "https://accounts.google.com/signin/continue?sarp=1&continue=https%3A%2F%2Fx&plt=AKgn",
+            AntigravityCli.validationUrl(json),
+        )
+        val escaped = """{"details":"{\"reason\":\"VALIDATION_REQUIRED\",\"metadata\":{\"validation_url\":\"https://accounts.google.com/v?a=1\\u0026b=2\""""
+        assertEquals("https://accounts.google.com/v?a=1&b=2", AntigravityCli.validationUrl(escaped))
+        assertEquals(
+            "https://accounts.google.com/new",
+            AntigravityCli.validationUrl("""{"reasonCode":"VALIDATION_REQUIRED","validationUrl":"https://accounts.google.com/new"}"""),
+        )
+        assertEquals(
+            "https://accounts.google.com/v?a=1&b=2",
+            AntigravityCli.validationUrl("{Reason:VALIDATION_REQUIRED Metadata:{ValidationURL:https://accounts.google.com/v?a=1&b=2 UIMessage:}}"),
+        )
+        assertEquals(null, AntigravityCli.validationUrl("""{"validation_url_link_text":"Verify your account"}"""))
+    }
+
+    @Test
+    fun rejectsNonGoogleVerificationLinks() {
+        assertEquals(null, AntigravityCli.validationUrl("""{"reason":"VALIDATION_REQUIRED","validation_url":"https://accounts.google.com.evil.example/x"}"""))
+        assertEquals(null, AntigravityCli.validationUrl("""{"reason":"VALIDATION_REQUIRED","validation_url":"https://accounts.google.com@evil.example/x"}"""))
+        assertEquals(null, AntigravityCli.validationUrl("""{"reason":"VALIDATION_REQUIRED","validation_url":"http://accounts.google.com/x"}"""))
+    }
+
+    @Test
+    fun findsVerificationLinkInNewestAgyLog() {
+        val home = java.io.File.createTempFile("agy-home", "").apply { delete(); mkdirs() }
+        try {
+            val dir = java.io.File(home, ".gemini/antigravity-cli/log").apply { mkdirs() }
+            val old = java.io.File(dir, "cli-1.log")
+            old.writeText("""E0925 11:00:00.000000 1 x.go:1] {"reason":"VALIDATION_REQUIRED","validation_url":"https://accounts.google.com/old"}""")
+            old.setLastModified(1_000_000L)
+            val fresh = java.io.File(dir, "cli-2.log")
+            fresh.writeText("""E0925 11:58:00.000000 1 x.go:1] {"reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://accounts.google.com/signin/continue?sarp=1\u0026plt=AKgn"}}""")
+            val now = fresh.lastModified() + 1000
+            assertEquals(
+                "https://accounts.google.com/signin/continue?sarp=1&plt=AKgn",
+                AntigravityCli.verificationUrlFromLogs(home, now = now),
+            )
+            assertEquals(null, AntigravityCli.verificationUrlFromLogs(home, now = now, maxAgeMs = 1L))
+        } finally {
+            home.deleteRecursively()
+        }
+    }
+
+    @Test
     fun unlockerNoteNamesSourceAndLimits() {
         assertTrue(AgUnlocker.NOTE.contains("github.com/confeden/Antigravity"))
         assertTrue(AgUnlocker.LINK.startsWith("https://github.com/confeden/Antigravity"))
