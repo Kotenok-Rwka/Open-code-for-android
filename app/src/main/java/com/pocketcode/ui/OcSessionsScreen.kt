@@ -280,7 +280,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Поиск в интернете (websearch)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Встроенный поиск OpenCode платный (0,01 \$ за запрос) и при нулевом балансе отвечает ошибкой 402. PocketCode переключает поиск на выбранного провайдера: Exa и TinyFish работают без ключа. Ключ провайдера (exa, tinyfish, tavily, parallel, firecrawl) можно сохранить в «Ключ OpenCode» выше.",
+                        "Встроенный поиск OpenCode платный (0,01 \$ за запрос) и при нулевом балансе отвечает ошибкой 402. PocketCode переключает поиск на выбранного провайдера: TinyFish и Exa работают без ключа. По умолчанию выбран TinyFish: бесплатный Exa на мобильной сети, IPv6 и через прокси отвечает HTTP 403. Ключ провайдера (tinyfish, exa, tavily, parallel, firecrawl) можно сохранить в «Ключ OpenCode» выше.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -19,10 +19,14 @@ object OpenCode2 {
     const val CONFIG_DIR = "/root/.oc2/config/opencode"
     /** Правила PocketCode для OpenCode 2, подключаются через "instructions" в opencode.json. */
     const val INSTRUCTIONS_FILE = "/root/.oc2/config/opencode/pocketcode.md"
-    /** Бесплатный поиск без ключа. Платный встроенный поиск OpenCode (хостинг) при нулевом балансе отвечает HTTP 402. */
-    const val SEARCH_PROVIDER = "exa"
-    val SEARCH_PROVIDERS = listOf("exa", "tinyfish", "tavily", "parallel", "firecrawl")
-    const val FALLBACK_VERSION = "2.6.2"
+    /**
+     * Бесплатный поиск без ключа. Платный встроенный поиск OpenCode (хостинг) при нулевом балансе отвечает HTTP 402.
+     * По умолчанию TinyFish: бесплатный Exa требует прямого IPv4 и на мобильной сети, IPv6 или через прокси
+     * отвечает HTTP 403. TinyFish без ключа работает и в мобильных сетях.
+     */
+    const val SEARCH_PROVIDER = "tinyfish"
+    val SEARCH_PROVIDERS = listOf("tinyfish", "exa", "tavily", "parallel", "firecrawl")
+    const val FALLBACK_VERSION = "2.6.4"
     const val MIN_FREE_KB = 450000
 
     /** Версия из вывода `opencode --version` («opencode v2.6.1» → «2.6.1»). */
@@ -133,8 +137,9 @@ object OpenCode2 {
 
     /**
      * Конфиг с правами: чтение .env разрешено, вне проекта — всё (allowAll) или только /tmp и [granted].
-     * Поиск переключён на [websearch] (по умолчанию бесплатный Exa): встроенный платный поиск OpenCode
-     * при нулевом балансе отвечает HTTP 402. Подключаются и правила из [instructions].
+     * Поиск переключён на [websearch] (по умолчанию бесплатный TinyFish): встроенный платный поиск OpenCode
+     * при нулевом балансе отвечает HTTP 402, а бесплатный Exa на мобильной сети отвечает HTTP 403.
+     * Подключаются и правила из [instructions].
      */
     fun config(allowAll: Boolean, granted: List<String>, custom: JsonObject? = null, websearch: String = SEARCH_PROVIDER): String {
         fun rule(action: String, resource: String, effect: String) =
@@ -153,7 +158,7 @@ object OpenCode2 {
     /**
      * Правила PocketCode для OpenCode 2. В `opencode run` встроенный инструмент question отменяется:
      * ответить ему некому, и модель получает ошибку. Поэтому вопросы идут карточками PocketCode
-     * (блок QUESTIONS), а поиск настроен на бесплатный Exa, а не на платный хостинг OpenCode.
+     * (блок QUESTIONS), а поиск настроен на бесплатный TinyFish, а не на платный хостинг OpenCode.
      */
     fun instructions(): String = """
 # PocketCode
@@ -167,7 +172,8 @@ Q: вопрос
 - вариант
 /QUESTIONS
 До 3 вопросов, 2-4 варианта, на языке пользователя. Приложение сразу покажет карточку, а ответ придёт следующим сообщением. Спрашивай только когда без ответа можно сделать не то; «продолжить?» не спрашивай.
-- `websearch` работает через бесплатный Exa. Если поиск вернул ошибку (HTTP 402, 401, 429), не повторяй тот же запрос: открой известный адрес через `webfetch` или скажи пользователю, чего не хватает.
+- `websearch` работает через бесплатный TinyFish. Если поиск вернул ошибку (HTTP 402, 401, 403, 429), не повторяй тот же запрос: открой известный адрес через `webfetch` или скажи пользователю, чего не хватает.
+- `webfetch` при любой неудаче пишет только «Unable to fetch <адрес>» и скрывает причину (404, 403, таймаут, блокировка сайта). Не повторяй тот же адрес через `webfetch`. Если страница нужна, возьми её через `shell`: `curl -sL --max-time 30 -A 'Mozilla/5.0' '<адрес>' | head -c 60000` — curl в Linux работает. Если и curl не дал страницу, возьми другой источник или скажи пользователю, что сайт не отдаёт страницу.
 """.trimIndent()
 
     private val SCRIPT = """

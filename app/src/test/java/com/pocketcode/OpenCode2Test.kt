@@ -52,19 +52,20 @@ class OpenCode2Test {
     fun freeWebSearchAndInstructionsAreInConfig() {
         val obj = Json.parseToJsonElement(OpenCode2.config(true, emptyList())) as kotlinx.serialization.json.JsonObject
         val ws = obj["websearch"] as kotlinx.serialization.json.JsonObject
-        assertEquals("exa", (ws["provider"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("tinyfish", (ws["provider"] as kotlinx.serialization.json.JsonPrimitive).content)
         val ins = obj["instructions"] as kotlinx.serialization.json.JsonArray
         assertEquals(OpenCode2.INSTRUCTIONS_FILE, (ins.first() as kotlinx.serialization.json.JsonPrimitive).content)
         assertTrue(OpenCode2.config(true, emptyList(), null, "tavily").contains("\"websearch\":{\"provider\":\"tavily\"}"))
-        // чужое или неизвестное значение не попадает в конфиг: остаётся бесплатный Exa
-        assertTrue(OpenCode2.config(true, emptyList(), null, "bad\"provider").contains("\"provider\":\"exa\""))
+        // чужое или неизвестное значение не попадает в конфиг: остаётся бесплатный TinyFish
+        assertTrue(OpenCode2.config(true, emptyList(), null, "bad\"provider").contains("\"provider\":\"tinyfish\""))
     }
 
     @Test
     fun instructionsGiveQuestionCardAndWebSearchRules() {
         val s = OpenCode2.instructions()
         assertTrue(s.contains("`question`") && s.contains("Не вызывай"))
-        assertTrue(s.contains("`websearch`") && s.contains("Exa"))
+        assertTrue(s.contains("`websearch`") && s.contains("TinyFish"))
+        assertTrue(s.contains("Unable to fetch") && s.contains("curl"))
         val parsed = com.pocketcode.ui.parseQuestionCards(s)
         assertNotNull(parsed)
         assertEquals(1, parsed!!.questions.size)

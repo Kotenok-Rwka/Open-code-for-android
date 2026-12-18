@@ -5588,7 +5588,7 @@ class ChatController(
         return OpenCode2.keyEnv(keys, ocModel) + OpenCode2.customKeyEnv(ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject)
     }
 
-    /** Провайдер веб-поиска OpenCode 2: по умолчанию бесплатный Exa, платный хостинг OpenCode не используется. */
+    /** Провайдер веб-поиска OpenCode 2: по умолчанию бесплатный TinyFish, платный хостинг OpenCode не используется. */
     var ocSearch by mutableStateOf(settingsStore.rawGet("ocSearch")?.takeIf { it in OpenCode2.SEARCH_PROVIDERS } ?: OpenCode2.SEARCH_PROVIDER)
         private set
     fun setOcSearchValue(v: String) { ocSearch = v; settingsStore.rawPut("ocSearch", v) }
@@ -6457,11 +6457,16 @@ class ChatController(
                 if (text.contains("Web search request failed") || text.contains("Web search authentication failed") || text.contains("Web search rate limited")) {
                     items += UiItem.Notice(
                         if (Regex("HTTP\\s*402").containsMatchIn(text)) {
-                            "Поиск OpenCode: встроенный поиск OpenCode платный (0,01 \$ за запрос), при нулевом балансе он отвечает HTTP 402. PocketCode настраивает бесплатный поиск (Exa) — он применяется со следующего запроса. Если ошибка повторилась, проверь VPN/прокси или ключ поиска в «Ключ OpenCode»."
+                            "Поиск OpenCode: встроенный поиск OpenCode платный (0,01 \$ за запрос), при нулевом балансе он отвечает HTTP 402. PocketCode настраивает бесплатный поиск (TinyFish) — он применяется со следующего запроса. Если ошибка повторилась, проверь VPN/прокси или ключ поиска в «Ключ OpenCode»."
+                        } else if (Regex("HTTP\\s*403").containsMatchIn(text)) {
+                            "Поиск OpenCode не сработал: провайдер поиска отклонил запрос (HTTP 403). Бесплатный Exa так отвечает на мобильной сети, IPv6 и через прокси. PocketCode по умолчанию ставит TinyFish; если выбран Exa, переключи провайдера в настройках OpenCode или сохрани ключ поиска в «Ключ OpenCode»."
                         } else {
-                            "Поиск OpenCode не сработал. PocketCode использует бесплатный поиск Exa (другой провайдер выбирается в настройках OpenCode). Если ошибка осталась, проверь VPN/прокси или ключ поиска."
+                            "Поиск OpenCode не сработал. PocketCode использует бесплатный поиск TinyFish (другой провайдер выбирается в настройках OpenCode). Если ошибка осталась, проверь VPN/прокси или ключ поиска."
                         },
                     )
+                }
+                if (text.contains("Unable to fetch")) {
+                    items += UiItem.Notice("Сайт не отдал страницу для webfetch (OpenCode скрывает причину: 404, 403, таймаут или блокировка). PocketCode подсказывает модели взять страницу через curl в shell.")
                 }
                 if (text.contains("cannot ask the user questions")) {
                     items += UiItem.Notice("OpenCode не может задать вопрос своим инструментом в этом режиме: ответить ему некому. PocketCode подсказывает модели спрашивать карточкой — повтори запрос или напиши «задай вопрос карточкой».")
