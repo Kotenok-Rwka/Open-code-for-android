@@ -36,6 +36,16 @@ class OcErrLogTest {
     }
 
     @Test
+    fun readsV2DrainError() {
+        val line = "timestamp=2026-12-17T15:14:52.417Z level=ERROR run=2e372e57 message=\"Failed to drain Session\" cause=\"SessionRunnerModel.ModelUnavailableError: Model unavailable: opencode/x\\n    at <anonymous>\" role=server sessionID=ses_x"
+        val p = OcErrLog.problem(line)!!
+        assertEquals(OcErrLog.Kind.OTHER, p.kind)
+        assertTrue(p.text.contains("Model unavailable"))
+        val limit = "timestamp=2026-12-17T15:14:52.417Z level=ERROR message=\"Failed to drain Session\" cause=\"FreeUsageLimitError: Free usage limit reached\""
+        assertEquals(OcErrLog.Kind.LIMIT, OcErrLog.problem(limit)!!.kind)
+    }
+
+    @Test
     fun whenToStop() {
         assertTrue(OcErrLog.shouldStop(OcErrLog.Kind.LIMIT, 0, false))
         assertFalse(OcErrLog.shouldStop(OcErrLog.Kind.RATE, 30, false))

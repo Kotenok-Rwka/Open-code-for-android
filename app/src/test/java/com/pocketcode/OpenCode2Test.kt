@@ -80,6 +80,34 @@ class OpenCode2Test {
     }
 
     @Test
+    fun parsesAndComparesVersions() {
+        assertEquals("2.6.1", OpenCode2.parseVersion("opencode v2.6.1"))
+        assertNull(OpenCode2.parseVersion(""))
+        assertTrue(OpenCode2.isOlder("2.4.4", "2.6.1"))
+        assertTrue(OpenCode2.isOlder("2.6.0", "2.6.1"))
+        assertTrue(!OpenCode2.isOlder("2.6.1", "2.6.1"))
+        assertTrue(!OpenCode2.isOlder("2.7.0", "2.6.1"))
+        assertEquals("2.6.1", OpenCode2.latestFromRegistry("{\"name\":\"x\",\"version\":\"2.6.1\"}"))
+        assertNull(OpenCode2.latestFromRegistry("{\"version\":\"3.0.0\"}"))
+        assertEquals("cli-linux-arm64", OpenCode2.packageName("aarch64", false))
+        assertEquals("cli-linux-arm64-musl", OpenCode2.packageName("arm64", true))
+        assertEquals("cli-linux-x64", OpenCode2.packageName("x86_64", false))
+        assertNull(OpenCode2.packageName("armv7l", false))
+    }
+
+    @Test
+    fun updateBannerShowsForOldVersions() {
+        assertEquals("2.6.2", OpenCode2.bannerKey(true, false, "2.6.1", "2.6.2", true))
+        assertNull(OpenCode2.bannerKey(true, false, "2.6.2", "2.6.2", true))
+        assertNull(OpenCode2.bannerKey(true, false, "", "2.6.2", true))
+        assertEquals("1.x", OpenCode2.bannerKey(false, true, "", "2.6.2", true))
+        assertNull(OpenCode2.bannerKey(false, true, "", "2.6.2", false))
+        assertNull(OpenCode2.bannerKey(false, false, "", "2.6.2", true))
+        assertTrue(OpenCode2.bannerText(true, "2.6.1", "2.6.2").contains("2.6.1"))
+        assertTrue(OpenCode2.bannerText(false, "", "2.6.2").contains("1.x"))
+    }
+
+    @Test
     fun installScriptHasValidSyntax() {
         val s = OpenCode2.installCommand()
         assertTrue(!s.contains("§") && !s.contains("@DIR@") && !s.contains("@ENV@"))

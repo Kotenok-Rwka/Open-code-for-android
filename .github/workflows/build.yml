@@ -87,6 +87,16 @@ jobs:
           done
           ls -l app/src/main/assets/linux
 
+      - name: Проверка 16 КБ выравнивания proot (Android 15+)
+        # Android 15+ на устройствах с страницами 16 КБ не запускает .so с сегментами по 4 КБ
+        run: |
+          set -e
+          for f in app/src/main/jniLibs/*/*.so; do
+            bad=$(readelf -lW "$f" | awk '/LOAD/{print $NF}' | grep -Ev '^0x4000$|^0x[0-9a-f]{5,}$' || true)
+            if [ -n "$bad" ]; then echo "::error title=16 КБ::$f: сегмент не выровнен на 16 КБ ($bad)"; exit 1; fi
+            echo "$f: 16 КБ OK"
+          done
+
       - name: Unit-тесты
         env:
           # В CI тесты с настоящим ffmpeg обязаны запускаться, а не молча пропускаться
@@ -99,6 +109,17 @@ jobs:
         run: |
           set -o pipefail
           gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Проверка 16 КБ выравнивания всех arm64 библиотек в APK
+        run: |
+          set -e
+          rm -rf /tmp/apk16 && mkdir -p /tmp/apk16
+          unzip -oq app/build/outputs/apk/debug/*.apk 'lib/arm64-v8a/*.so' -d /tmp/apk16
+          for f in /tmp/apk16/lib/arm64-v8a/*.so; do
+            bad=$(readelf -lW "$f" | awk '/LOAD/{print $NF}' | grep -Ev '^0x4000$|^0x[0-9a-f]{5,}$' || true)
+            if [ -n "$bad" ]; then echo "::error title=16 КБ::$(basename "$f"): сегмент не выровнен на 16 КБ ($bad)"; exit 1; fi
+          done
+          echo "Все arm64 библиотеки в APK выровнены на 16 КБ"
 
       - name: Подпись готового APK
         run: |

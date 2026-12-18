@@ -2,13 +2,16 @@
 ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
 git clone --depth 1 https://github.com/green-green-avk/build-proot-android b
 cd b
-sed -i "s|^NDK=.*|NDK=\"$ANDROID_HOME/ndk/23.2.8568313\"|; s|^ARCHS=.*|ARCHS='aarch64 armv7a'|; s|else API=21|else API=\${PROOT_API:-21}|" config
+sed -i "s|^NDK=.*|NDK=\"$ANDROID_HOME/ndk/28.2.13676358\"|; s|^ARCHS=.*|ARCHS='aarch64 armv7a'|; s|else API=21|else API=\${PROOT_API:-21}|" config
 grep -n "API=\|NDK=\|ARCHS=" config
 ./get-talloc.sh
 ./get-proot.sh
 ./make-talloc-static.sh
 sed -i 's|-Werror=implicit-function-declaration"|-Werror=implicit-function-declaration -D_GNU_SOURCE"|' make-proot-for-apk.sh
-grep -n "_GNU_SOURCE" make-proot-for-apk.sh
+# 16 KB page size (Android 15+): ELF-сегменты должны быть выровнены на 16 КБ, иначе proot не запустится на новых устройствах
+grep -q 'max-page-size=16384' make-proot-for-apk.sh || sed -i 's|^export LDFLAGS="-L$STATIC_ROOT/lib"|export LDFLAGS="-L$STATIC_ROOT/lib -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"|' make-proot-for-apk.sh
+sed -i 's|LOADER_LDFLAGS$1 += -static -nostdlib -Wl$(BUILD_ID_NONE),-Ttext=$(LOADER_ADDRESS$1),-z,noexecstack|LOADER_LDFLAGS$1 += -static -nostdlib -Wl$(BUILD_ID_NONE),-Ttext=$(LOADER_ADDRESS$1),-z,noexecstack,-z,max-page-size=16384,-z,common-page-size=16384|' build/proot-0.15_release/src/GNUmakefile
+grep -n "_GNU_SOURCE\|max-page-size" make-proot-for-apk.sh
 PROOT_API=24 ./make-proot-for-apk.sh
 mkdir -p ../out/arm64-v8a ../out/armeabi-v7a
 cp build/root-aarch64/root-apk/bin/libproot.so build/root-aarch64/root-apk/bin/libproot-loader.so build/root-aarch64/root-apk/bin/libproot-loader32.so ../out/arm64-v8a/ || ls build/root-aarch64/root-apk/bin

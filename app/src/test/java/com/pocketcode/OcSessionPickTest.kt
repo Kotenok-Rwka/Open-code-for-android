@@ -39,11 +39,23 @@ class OcSessionPickTest {
     }
 
     @Test
+    fun readsV261ListWithoutTitleAndFindsTitleById() {
+        val raw = """[{"id":"ses_d7b7819d0ffeBwV0T4ma0Lhs2C","title":"Greeting","updated":1797519834529,"created":1797519828658,"projectId":"p","directory":"/work"},{"id":"ses_test123","updated":1797519786238,"created":1797519783410,"projectId":"p","directory":"/work"}]"""
+        val f = OcSessionPick.latest(raw)!!
+        assertEquals("ses_d7b7819d0ffeBwV0T4ma0Lhs2C", f.id)
+        assertEquals("Greeting", f.title)
+        assertEquals("Greeting", OcSessionPick.titleFor(raw, "ses_d7b7819d0ffeBwV0T4ma0Lhs2C"))
+        assertNull(OcSessionPick.titleFor(raw, "ses_test123"))
+        assertNull(OcSessionPick.titleFor(raw, "ses_nope"))
+    }
+
+    @Test
     fun detectsMissingSession() {
         assertTrue(OcSessionPick.isMissing("NotFoundError: Session not found: ses_abc"))
         assertTrue(OcSessionPick.isMissing("Error: session ses_abc not found"))
-        // неверная модель не должна сбрасывать беседу
+        // неверная модель и текст инструмента не должны сбрасывать беседу
         assertFalse(OcSessionPick.isMissing("ProviderModelNotFoundError: model x not found"))
+        assertFalse(OcSessionPick.isMissing("sessionID=ses_abc model x not found"))
         assertFalse(OcSessionPick.isMissing("ECONNRESET"))
     }
 }

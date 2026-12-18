@@ -18,14 +18,14 @@ object OcErrLog {
     private val head = Regex("^\\s*(timestamp=\\S+|level=(DEBUG|INFO|WARN|ERROR)\\b|(DEBUG|INFO|WARN|ERROR)\\s+\\d{4}-)")
     private val small = Regex("\\bsmall=\"?true\\b|\\bagent=\"?title\\b")
     private val body = Regex("requestBodyValues.*?(?=statusCode|responseBody|$)")
-    private val message = Regex("AI_\\w*Error: ([^\"\\\\\\n]{1,200})|\"message\"\\s*:\\s*\"([^\"\\\\]{1,200})")
+    private val message = Regex("AI_\\w*Error: ([^\"\\\\\\n]{1,200})|\"message\"\\s*:\\s*\"([^\"\\\\]{1,200})|cause=\"([^\"\\\\]{1,200})")
 
     fun isLogLine(line: String): Boolean = head.containsMatchIn(line)
 
     /** Ошибка запроса к модели из строки лога; null — строка не об этом (или это фоновое придумывание названия беседы). */
     fun problem(line: String): Problem? {
         if (!isLogLine(line) || !line.contains("ERROR")) return null
-        if (!line.contains("stream error") && !line.contains("AI_APICallError") && !line.contains("AI_RetryError")) return null
+        if (!line.contains("stream error") && !line.contains("AI_APICallError") && !line.contains("AI_RetryError") && !line.contains("Failed to drain Session")) return null
         if (small.containsMatchIn(line)) return null
         // В ошибку вложен весь отправленный запрос (с кодом пользователя): по нему причину искать нельзя
         val s = body.replace(line, "")
@@ -37,7 +37,7 @@ object OcErrLog {
             else -> Kind.OTHER
         }
         val m = message.find(s)
-        val text = m?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() } ?: "запрос к модели не прошёл"
+        val text = m?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.substringBefore("\\n") ?: "запрос к модели не прошёл"
         return Problem(kind, text.trim())
     }
 

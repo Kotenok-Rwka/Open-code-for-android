@@ -11,7 +11,8 @@ object OcSessionPick {
     class Found(val id: String, val title: String)
 
     private val idRx = Regex("[A-Za-z0-9_\\-]{3,80}")
-    private val missingRx = Regex("(?i)session[^\\n]{0,80}not found")
+    // Только явное «беседа не найдена»: иначе текст инструмента или лога со словом session сбрасывал беседу
+    private val missingRx = Regex("(?i)(session\\s+not\\s+found|session\\s+[A-Za-z0-9_-]{3,80}\\s+not\\s+found|notfounderror:\\s*session)")
 
     /** Самая свежая беседа из вывода `opencode session list --format json -n 1`; null, если разобрать нельзя. */
     fun latest(raw: String): Found? {
@@ -24,6 +25,16 @@ object OcSessionPick {
         if (!idRx.matches(id)) return null
         val title = (first["title"] as? JsonPrimitive)?.content.orEmpty().trim()
         return Found(id, title)
+    }
+
+    /** Название беседы с этим id из вывода `opencode session list --format json`; null, если не нашлось. */
+    fun titleFor(raw: String, id: String): String? {
+        val text = raw.lines().filterNot { it.trim().startsWith("[код выхода") || it.trim().startsWith("[таймаут") }.joinToString("\n")
+        val start = text.indexOf('[')
+        if (start < 0) return null
+        val arr = try { Json.parseToJsonElement(text.substring(start)) as? JsonArray } catch (e: Exception) { null } ?: return null
+        val o = arr.filterIsInstance<JsonObject>().firstOrNull { (it["id"] as? JsonPrimitive)?.content == id } ?: return null
+        return (o["title"] as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     /** Переписка из `opencode session export` 2.x: пары «роль — текст»; пусто, если формат другой. */

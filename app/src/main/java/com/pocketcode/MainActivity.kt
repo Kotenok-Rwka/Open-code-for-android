@@ -855,6 +855,7 @@ class MainActivity : ComponentActivity() {
         pocketApp.tabs.forEach { it.appVisible = true }
         // Пока приложением пользуются, обновления проверяются раз в несколько часов.
         controller.periodicUpdateCheck()
+        controller.refreshOc2Version()
         if (stopAt > 0 && System.currentTimeMillis() - stopAt > 60_000 && lockAvailable()) locked = true
     }
 

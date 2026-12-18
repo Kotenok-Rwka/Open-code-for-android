@@ -22,8 +22,52 @@ object OpenCode2 {
     /** Бесплатный поиск без ключа. Платный встроенный поиск OpenCode (хостинг) при нулевом балансе отвечает HTTP 402. */
     const val SEARCH_PROVIDER = "exa"
     val SEARCH_PROVIDERS = listOf("exa", "tinyfish", "tavily", "parallel", "firecrawl")
-    const val FALLBACK_VERSION = "2.4.4"
+    const val FALLBACK_VERSION = "2.6.2"
     const val MIN_FREE_KB = 450000
+
+    /** Версия из вывода `opencode --version` («opencode v2.6.1» → «2.6.1»). */
+    fun parseVersion(out: String): String? = Regex("(\\d+\\.\\d+\\.\\d+)").find(out)?.groupValues?.get(1)
+
+    /** true, если установленная версия старше [latest] (сравнение по числам). */
+    fun isOlder(installed: String, latest: String): Boolean {
+        fun parts(v: String) = v.split('.').mapNotNull { it.toIntOrNull() }
+        val a = parts(installed); val b = parts(latest)
+        if (a.isEmpty() || b.isEmpty()) return false
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
+            if (x != y) return x < y
+        }
+        return false
+    }
+
+    /** Последняя версия 2.x из ответа реестра npm (`.../latest`). */
+    fun latestFromRegistry(json: String): String? =
+        Regex("\"version\"\\s*:\\s*\"(2\\.\\d+\\.\\d+)\"").find(json)?.groupValues?.get(1)
+
+    /** Пакет npm для этой архитектуры и libc; null — архитектура без сборки OpenCode 2 (например, 32-битный ARM). */
+    fun packageName(arch: String, musl: Boolean): String? {
+        val base = when (arch) {
+            "aarch64", "arm64" -> "cli-linux-arm64"
+            "x86_64", "amd64" -> "cli-linux-x64"
+            else -> return null
+        }
+        return base + if (musl) "-musl" else ""
+    }
+
+    /**
+     * Ключ плашки «обновить OpenCode»: для какой версии её уже скрыли.
+     * null — плашку не показывать (всё свежее или OpenCode 2 для этого устройства не выпускается).
+     */
+    fun bannerKey(v2Installed: Boolean, v1Installed: Boolean, v2Version: String, latest: String, v2Available: Boolean): String? = when {
+        v2Installed -> if (v2Version.isNotBlank() && isOlder(v2Version, latest)) latest else null
+        v1Installed && v2Available -> "1.x"
+        else -> null
+    }
+
+    /** Текст плашки обновления OpenCode. */
+    fun bannerText(v2Installed: Boolean, v2Version: String, latest: String): String =
+        if (v2Installed) "Установлен OpenCode $v2Version, а уже вышла версия $latest."
+        else "Установлен старый OpenCode 1.x. Доступно обновление до OpenCode $latest."
 
     /** Начало любой команды opencode в режиме 2.x. */
     const val ENV = "export PATH=$DIR:\"\$PATH\" XDG_DATA_HOME=$HOME/data XDG_CONFIG_HOME=$HOME/config " +
@@ -137,10 +181,13 @@ esac
 M=""
 if [ -f /etc/alpine-release ] || ldd --version 2>&1 | grep -qi musl; then M="-musl"; fi
 B=""
-if [ "§A" = x64 ] && ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then B="-baseline"; fi
+if [ "§A" = x64 ] && [ -z "§M" ] && ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then B="-baseline"; fi
+if [ "§A" = x64 ] && [ -n "§M" ] && ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then echo "   AVX2 нет, а musl-сборки без AVX2 нет: пробую обычную musl"; fi
 P="cli-linux-§A§B§M"
-F=§(df -Pk /usr/local 2>/dev/null | awk 'NR==2{print §4}')
-if [ -n "§F" ] && [ "§F" -lt @MINFREE@ ] 2>/dev/null; then fail "мало места: свободно §((F / 1024)) МБ"; fi
+for D in /tmp /usr/local; do
+  F=§(df -Pk "§D" 2>/dev/null | awk 'NR==2{print §4}')
+  if [ -n "§F" ] && [ "§F" -lt @MINFREE@ ] 2>/dev/null; then fail "мало места в §D: свободно §((F / 1024)) МБ, нужно §((@MINFREE@ / 1024)) МБ"; fi
+done
 echo ">> системные пакеты"
 if command -v apt-get >/dev/null 2>&1; then
   apt-get -o APT::Sandbox::User=root update -qq >/dev/null 2>&1
@@ -156,7 +203,7 @@ for R in https://registry.npmjs.org https://registry.npmmirror.com; do
   V=§(curl -fsSL --connect-timeout 15 --max-time 60 "§U/latest" 2>/dev/null | grep -o '"version"[: ]*"2\.[^"]*"' | head -n 1 | cut -d'"' -f4)
   [ -n "§V" ] || V="@FALLBACK@"
   S=§(curl -fsSL --connect-timeout 15 --max-time 60 "§U/§V" 2>/dev/null | grep -o '"shasum"[: ]*"[0-9a-f]*"' | head -n 1 | cut -d'"' -f4)
-  echo ">> скачиваю OpenCode §V (около 90 МБ), источник §R"
+  echo ">> скачиваю OpenCode §V (около 120 МБ), источник §R"
   N=0
   while [ "§N" -lt 3 ]; do
     N=§((N + 1))
@@ -167,6 +214,9 @@ for R in https://registry.npmjs.org https://registry.npmmirror.com; do
     echo "   файл не скачался или повреждён"; rm -f "§T/§P-§V.tgz"; continue
   fi
   echo ">> распаковываю"
+  tar -tzf "§T/§P-§V.tgz" 2>/dev/null | grep -q 'package/bin/opencode' || { echo "   в архиве нет программы"; rm -f "§T/§P-§V.tgz"; continue; }
+  # при обновлении старый бинарник занимает ~260 МБ: убираем его до распаковки, иначе не хватит места
+  rm -f @DIR@/opencode @DIR@/.opencode.new
   tar -xzf "§T/§P-§V.tgz" -O package/bin/opencode > @DIR@/.opencode.new 2>/dev/null
   [ -s @DIR@/.opencode.new ] || { echo "   в архиве нет программы"; rm -f "§T/§P-§V.tgz"; continue; }
   chmod 755 @DIR@/.opencode.new

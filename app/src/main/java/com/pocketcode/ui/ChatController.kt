@@ -147,6 +147,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -716,6 +718,7 @@ class ChatController(
                 agent = null
                 linuxStatus = r + ". Теперь bash работает в Linux."
                 doneNote = "Linux установлен. Теперь команды агента идут в настоящий Linux."
+                refreshOc2Version()
             } catch (e: Exception) {
                 linuxInstalled = false
                 linuxStatus = "Ошибка установки: ${e.message}"
@@ -3113,6 +3116,7 @@ class ChatController(
                 proc?.destroyForcibly()
                 termProc = null
                 e.done = true
+                if (c.contains("OpenCode 2: установка")) refreshOc2Version()
             }
         }
     }
@@ -4130,19 +4134,34 @@ class ChatController(
     val ocPreviews = mutableStateMapOf<String, String>()
     private var ocPreviewJob: kotlinx.coroutines.Job? = null
 
+    private suspend fun fetchOcPreview(id: String) {
+        val raw = try { ocExport(id, 25) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { return }
+        val last = withContext(Dispatchers.Default) {
+            val t = runCatching {
+                OcSessionPick.v2Texts(Json.parseToJsonElement(jsonStart(raw)))
+            }.getOrDefault(emptyList()).ifEmpty { scanTexts(raw.takeLast(300_000)) }
+            t.lastOrNull { it.first != "user" } ?: t.lastOrNull()
+        }
+        ocPreviews[id] = Secrets.mask(last?.second.orEmpty()).replace(Regex("\\s+"), " ").trim().takeLast(160).ifEmpty { "(пусто)" }
+    }
+
+    /** Догрузить последнее сообщение одной беседы по нажатию (для остальных после первых 4). */
+    fun loadOcPreview(id: String) {
+        if (id in ocPreviews) return
+        scope.launch { fetchOcPreview(id) }
+    }
+
     private fun loadOcPreviews() {
         ocPreviewJob?.cancel()
-        val list = ocSessions.take(8).filter { it.id !in ocPreviews }
+        // Последнее сообщение грузим только у первых 4 бесед и по 2 сразу: каждый экспорт запускает OpenCode,
+        // а 8 запусков подряд на телефоне занимали минуты.
+        val list = ocSessions.take(4).filter { it.id !in ocPreviews }
+        if (list.isEmpty()) return
         ocPreviewJob = scope.launch {
-            for (s in list) {
-                val raw = try { ocExport(s.id, 60) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { continue }
-                val last = withContext(Dispatchers.Default) {
-                    val t = scanTexts(raw.takeLast(300_000))
-                    (t.lastOrNull { it.first != "user" } ?: t.lastOrNull())
+            for (chunk in list.chunked(2)) {
+                coroutineScope {
+                    chunk.map { s -> async { fetchOcPreview(s.id) } }.forEach { it.await() }
                 }
-                val texts = listOfNotNull(last)
-                val lastText = last?.second
-                ocPreviews[s.id] = Secrets.mask(last?.second.orEmpty()).replace(Regex("\\s+"), " ").trim().takeLast(160).ifEmpty { "(пусто)" }
             }
         }
     }
@@ -4195,7 +4214,7 @@ class ChatController(
         val f = File(linuxEnv.rootfs, rel)
         return try {
             runFull("$cmd > /$rel 2>/dev/null", timeoutSec)
-            if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else runFull(cmd, timeoutSec)
+            if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else ""
         } finally {
             runCatching { f.delete() }
         }
@@ -4206,9 +4225,9 @@ class ChatController(
         val rel = "tmp/pc_export_$safe.json"
         val f = File(linuxEnv.rootfs, rel)
         return try {
-            val export = proxyEnv() + (if (oc2) "opencode session export" else "opencode export") + " '$safe'"
+            val export = proxyEnv() + (if (oc2) "opencode session export --standalone" else "opencode export") + " '$safe'"
             runFull("$export > /$rel 2>/dev/null", timeoutSec)
-            if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else runFull(export, timeoutSec)
+            if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else ""
         } finally {
             runCatching { f.delete() }
         }
@@ -4276,7 +4295,8 @@ class ChatController(
         ocSessionsMsg = "Загружаю список…"
         scope.launch {
             val raw = try {
-                ocViaFile(proxyEnv() + "opencode session list --format json -n $ocListLimit", "list", 120)
+                val listCmd = if (oc2) "opencode session list --standalone --format json -n $ocListLimit" else "opencode session list --format json -n $ocListLimit"
+                ocViaFile(proxyEnv() + listCmd, "list", 60)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -4305,7 +4325,8 @@ class ChatController(
         if (ocSessionsBusy) return
         ocSessionsBusy = true
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { shell.run(proxyEnv() + "opencode session delete '${id.replace("'", "")}' 2>&1", workspace.root, 60) } }
+            val del = if (oc2) "opencode session delete --standalone" else "opencode session delete"
+            runCatching { withContext(Dispatchers.IO) { shell.run(proxyEnv() + "$del '${id.replace("'", "")}' 2>&1", workspace.root, 60) } }
             if (ocSessionId == id) { ocSessionId = null; ocSessionTitle = "" }
             ocSessionsBusy = false
             refreshOcSessions()
@@ -4323,48 +4344,55 @@ class ChatController(
     fun useOcSession(s: OcSession) {
         if (running) return
         ocSessionId = s.id
-        ocSessionTitle = s.title
+        ocSessionTitle = s.title.ifBlank { "Текущая беседа" }
         ocSessionsBusy = true
         ocSessionsMsg = "Открываю беседу… Если грузится слишком долго, уменьши «сколько сообщений показывать» в настройках OpenCode."
         scope.launch {
-            val raw = try {
-                ocExport(s.id, 180)
+            try {
+                val raw = try {
+                    ocExport(s.id, 120)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    ""
+                }
+                val shown = mutableListOf<UiItem>()
+                var parseNote = ""
+                // Разбор тяжёлый, а беседа может быть огромной: делаем это вне главного потока и берём только хвост
+                val found = withContext(Dispatchers.Default) {
+                    try {
+                        if (raw.length > ocParseCap()) throw IllegalStateException("big")
+                        val texts = mutableListOf<Pair<String?, String>>()
+                        val tree = kotlinx.serialization.json.Json.parseToJsonElement(jsonStart(raw))
+                        texts.addAll(OcSessionPick.v2Texts(tree))
+                        if (texts.isEmpty()) collectTexts(tree, null, texts)
+                        texts
+                    } catch (e: Throwable) {
+                        val t = scanTexts(if (raw.length > ocParseCap() * 3 / 4) raw.takeLast(ocParseCap() * 3 / 4) else raw)
+                        if (t.isEmpty()) parseNote = "Не разобрал вывод opencode export (${e.javaClass.simpleName}). Размер ${raw.length} симв."
+                        t
+                    }
+                }
+                for ((role, text) in found.takeLast(ocShowLimit)) {
+                    val tx = Secrets.mask(if (text.length > 6000) text.take(6000) + "\n…(обрезано)" else text)
+                    shown += if (role == "user") UiItem.User(tx, 0, System.currentTimeMillis()) else UiItem.Assistant(tx, System.currentTimeMillis())
+                }
+                ocCtxTokens = raw.length / 4
+                items.clear()
+                items += UiItem.Notice("— Беседа OpenCode: ${s.title}. Новые сообщения продолжат её —")
+                if (shown.isEmpty()) items += UiItem.Notice("(переписку показать не удалось, но беседа выбрана и продолжится)" + if (parseNote.isNotEmpty()) "\n$parseNote" else "\nОтвет opencode export (${raw.length} симв.): " + Secrets.mask(raw.take(300)))
+                else items.addAll(shown)
+                if (currentId == null) currentId = UUID.randomUUID().toString()
+                openCodeMode = true
+                persist()
+                ocSessionsMsg = null
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                ""
+                ocSessionsMsg = "Не удалось открыть беседу: ${e.message ?: e}"
+            } finally {
+                ocSessionsBusy = false
             }
-            val shown = mutableListOf<UiItem>()
-            var parseNote = ""
-            // Разбор тяжёлый, а беседа может быть огромной: делаем это вне главного потока и берём только хвост
-            val found = withContext(Dispatchers.Default) {
-                try {
-                    if (raw.length > ocParseCap()) throw IllegalStateException("big")
-                    val texts = mutableListOf<Pair<String?, String>>()
-                    val tree = kotlinx.serialization.json.Json.parseToJsonElement(jsonStart(raw))
-                    texts.addAll(OcSessionPick.v2Texts(tree))
-                    if (texts.isEmpty()) collectTexts(tree, null, texts)
-                    texts
-                } catch (e: Throwable) {
-                    val t = scanTexts(if (raw.length > ocParseCap() * 3 / 4) raw.takeLast(ocParseCap() * 3 / 4) else raw)
-                    if (t.isEmpty()) parseNote = "Не разобрал вывод opencode export (${e.javaClass.simpleName}). Размер ${raw.length} симв."
-                    t
-                }
-            }
-            for ((role, text) in found.takeLast(ocShowLimit)) {
-                val tx = Secrets.mask(if (text.length > 6000) text.take(6000) + "\n…(обрезано)" else text)
-                shown += if (role == "user") UiItem.User(tx, 0, System.currentTimeMillis()) else UiItem.Assistant(tx, System.currentTimeMillis())
-            }
-            ocCtxTokens = raw.length / 4
-            items.clear()
-            items += UiItem.Notice("— Беседа OpenCode: ${s.title}. Новые сообщения продолжат её —")
-            if (shown.isEmpty()) items += UiItem.Notice("(переписку показать не удалось, но беседа выбрана и продолжится)" + if (parseNote.isNotEmpty()) "\n$parseNote" else "\nОтвет opencode export (${raw.length} симв.): " + Secrets.mask(raw.take(300)))
-            else items.addAll(shown)
-            if (currentId == null) currentId = UUID.randomUUID().toString()
-            openCodeMode = true
-            persist()
-            ocSessionsBusy = false
-            ocSessionsMsg = null
         }
     }
 
@@ -4697,7 +4725,10 @@ class ChatController(
      */
     private suspend fun captureOcSession() {
         val raw = try {
-            withContext(Dispatchers.IO) { linuxShell.run(proxyEnv() + "opencode session list --format json -n 1 2>/dev/null", workspace.root, 60) }
+            withContext(Dispatchers.IO) {
+                val cmd = if (oc2) "opencode session list --standalone --format json -n 1" else "opencode session list --format json -n 1"
+                linuxShell.run(proxyEnv() + cmd + " 2>/dev/null", workspace.root, 30)
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -4705,9 +4736,31 @@ class ChatController(
         }
         val found = OcSessionPick.latest(raw) ?: return
         ocSessionId = found.id
-        ocSessionTitle = found.title.ifBlank { "Текущая беседа" }
+        ocSessionTitle = found.title.ifBlank { ocSessionTitle.ifBlank { "Текущая беседа" } }
         persist()
         settingsStore.rawPut("ocSessTitle|" + currentProject, ocSessionTitle)
+    }
+
+    /** Подтягивает название беседы из OpenCode в фоне, не задерживая конец ответа. */
+    private fun refreshOcSessionTitle(id: String) {
+        val proj = currentProject
+        scope.launch {
+            val raw = try {
+                withContext(Dispatchers.IO) {
+                    val cmd = if (oc2) "opencode session list --standalone --format json -n 20" else "opencode session list --format json -n 20"
+                    linuxShell.run(proxyEnv() + cmd + " 2>/dev/null", workspace.root, 30)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                return@launch
+            }
+            val title = OcSessionPick.titleFor(raw, id) ?: return@launch
+            if (currentProject == proj && ocSessionId == id && title != ocSessionTitle) {
+                ocSessionTitle = title
+                persist()
+            }
+        }
     }
 
     fun setOcModelValue(v: String) { ocModel = v;         settingsStore.rawPut("ocModel|" + currentProject, v); if (!isTab) settingsStore.rawPut("ocModel", v) }
@@ -5433,6 +5486,81 @@ class ChatController(
     // 1.x лежит ссылкой внутри Linux, поэтому смотрим имя в папке, а не exists()
     private fun oc1Installed() = File(linuxEnv.rootfs, "usr/local/bin").list()?.contains("opencode") == true
     private var oc1Hinted = false
+    private var oc2UpdateHinted = false
+    private var oc2VersionBusy = false
+    /** Установленная версия OpenCode 2 и последняя известная (из реестра npm или зашитая в приложение). */
+    var oc2Version by mutableStateOf("")
+        private set
+    var oc2Latest by mutableStateOf(OpenCode2.FALLBACK_VERSION)
+        private set
+    val oc2Outdated: Boolean get() = oc2Version.isNotBlank() && OpenCode2.isOlder(oc2Version, oc2Latest)
+
+    /** Пакет OpenCode 2 для этого устройства; null — сборки под такую архитектуру нет. */
+    private fun oc2Package(): String? {
+        val arch = when {
+            Build.SUPPORTED_ABIS.any { it == "arm64-v8a" } -> "aarch64"
+            Build.SUPPORTED_ABIS.any { it == "x86_64" } -> "x86_64"
+            else -> ""
+        }
+        return OpenCode2.packageName(arch, linuxEnv.flavor == com.pocketcode.linux.RootFsChoice.ALPINE.name)
+    }
+
+    /** Версия, для которой пользователь уже скрыл плашку обновления OpenCode. */
+    private var ocBannerOff by mutableStateOf(settingsStore.rawGet("ocUpdBannerOff").orEmpty())
+
+    /**
+     * Текст плашки «обновить OpenCode» наверху любого экрана; null — всё свежее, плашку скрыли
+     * или обновлять нечем. Показывается и для старого OpenCode 2, и для 1.x.
+     */
+    val ocUpdateBanner: String? get() {
+        if (!linuxActive) return null
+        val v2 = oc2Installed()
+        val key = OpenCode2.bannerKey(v2, oc1Installed(), oc2Version, oc2Latest, oc2Package() != null) ?: return null
+        if (key == ocBannerOff) return null
+        return OpenCode2.bannerText(v2, oc2Version, oc2Latest)
+    }
+
+    fun dismissOcUpdateBanner() {
+        val v2 = oc2Installed()
+        val key = OpenCode2.bannerKey(v2, oc1Installed(), oc2Version, oc2Latest, oc2Package() != null) ?: return
+        ocBannerOff = key
+        settingsStore.rawPut("ocUpdBannerOff", key)
+    }
+
+    /** Кнопка «Обновить» на плашке: ставит свежий OpenCode 2 и включает его, если стоял 1.x. */
+    fun updateOcFromBanner() {
+        if (running || termBusy) return
+        if (!oc2) setOc2Value(true)
+        installOc2()
+    }
+
+    fun refreshOc2Version() {
+        if (oc2VersionBusy) return
+        if (!linuxActive || !oc2Installed()) { oc2Version = ""; return }
+        oc2VersionBusy = true
+        scope.launch {
+            try {
+                // версия именно 2.x, даже если переключатель сейчас на 1.x
+                val raw = runCatching { runFull(OpenCode2.ENV + netEnv() + OpenCode2.DIR + "/opencode --version", 30) }.getOrDefault("")
+                oc2Version = OpenCode2.parseVersion(raw).orEmpty()
+                val pkg = oc2Package()
+                if (pkg != null) {
+                    val reg = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val c = java.net.URL("https://registry.npmjs.org/@opencode/$pkg/latest").openConnection() as java.net.HttpURLConnection
+                            c.connectTimeout = 8000
+                            c.readTimeout = 8000
+                            c.inputStream.bufferedReader().use { it.readText() }
+                        }
+                    }.getOrNull()
+                    OpenCode2.latestFromRegistry(reg.orEmpty())?.let { oc2Latest = it }
+                }
+            } finally {
+                oc2VersionBusy = false
+            }
+        }
+    }
+
     fun setOc2Value(v: Boolean) {
         if (running) return
         val same = v == oc2
@@ -5445,6 +5573,7 @@ class ChatController(
     }
 
     fun installOc2() = termRun(if (linuxActive) OpenCode2.installCommand() else "echo 'Сначала установи и включи Linux в разделе «Проекты»'", 1800)
+
 
     /** Установка той версии, что нужна: 2.x, если пользователь сам не вернулся на 1.x. */
     private fun installCommandOc() = if (oc2Choice == "0") OpenCodeInstall.command() else OpenCode2.installCommand()
@@ -5735,12 +5864,54 @@ class ChatController(
     private val ocAuthFile: File get() = File(linuxEnv.rootfs, "root/.local/share/opencode/auth.json")
     var ocProviders by mutableStateOf<List<String>>(emptyList())
         private set
+    /** Провайдеры, сохранённые в базе OpenCode 2 (вход через терминал или ключ из базы). */
+    var ocV2Providers by mutableStateOf<List<String>>(emptyList())
+        private set
+    var ocAccMsg by mutableStateOf<String?>(null)
+        private set
 
     private fun ocAuthRead(): MutableMap<String, kotlinx.serialization.json.JsonElement> = runCatching {
         (kotlinx.serialization.json.Json.parseToJsonElement(ocAuthFile.readText()) as kotlinx.serialization.json.JsonObject).toMutableMap()
     }.getOrDefault(mutableMapOf())
 
     fun refreshOcProviders() { ocProviders = ocAuthRead().keys.toList() }
+
+    /** Список входов OpenCode 2 из его базы (через `opencode auth list --format json`). */
+    fun refreshOcV2Providers() {
+        if (!linuxActive || !oc2) { ocV2Providers = emptyList(); return }
+        scope.launch {
+            val raw = runCatching { runFull(proxyEnv() + "opencode auth list --standalone --format json", 30) }.getOrDefault("")
+            val arr = runCatching { Json.parseToJsonElement(jsonStart(raw)) as? JsonArray }.getOrNull()
+            ocV2Providers = arr?.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val id = (o["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                val conns = o["connections"] as? JsonArray ?: return@mapNotNull null
+                val hasStored = conns.any { (it as? JsonObject)?.let { c -> (c["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "credential" } == true }
+                if (hasStored) id else null
+            }.orEmpty()
+        }
+    }
+
+    /** Выход из сохранённых входов OpenCode 2: у каждого провайдера убираем его учётные записи. */
+    private suspend fun logoutOc2(only: String? = null) {
+        val raw = runFull(proxyEnv() + "opencode auth list --standalone --format json", 30)
+        val arr = runCatching { Json.parseToJsonElement(jsonStart(raw)) as? JsonArray }.getOrNull() ?: return
+        for (el in arr) {
+            val o = el as? JsonObject ?: continue
+            val id = (o["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: continue
+            if (only != null && id != only) continue
+            val conns = o["connections"] as? JsonArray ?: continue
+            for (c in conns) {
+                val co = c as? JsonObject ?: continue
+                if ((co["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content != "credential") continue
+                val label = (co["label"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    ?: (co["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: continue
+                val safeId = id.replace(Regex("[^A-Za-z0-9._-]"), "")
+                val safeLabel = label.replace("'", "")
+                runCatching { runFull(proxyEnv() + "opencode auth logout --standalone '$safeId' '$safeLabel'", 30) }
+            }
+        }
+    }
 
     fun ocAuthSet(provider: String, key: String): String {
         val p = provider.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "")
@@ -5768,6 +5939,10 @@ class ChatController(
         m.remove(provider)
         runCatching { ocAuthFile.writeText(kotlinx.serialization.json.JsonObject(m).toString()) }
         refreshOcProviders()
+        if (oc2) scope.launch {
+            runCatching { logoutOc2(provider) }
+            refreshOcV2Providers()
+        }
     }
 
     // --- свой провайдер OpenCode (OpenAI-совместимый адрес): ~/.config/opencode/opencode.json ---
@@ -5886,14 +6061,25 @@ class ChatController(
         } catch (e: Throwable) { "Не удалось переключить: ${e.message}" }
     }
 
-    /** Выход: вход убирается из OpenCode, но сохранённый аккаунт остаётся в списке. */
+    /** Выход: вход убирается из OpenCode (и из базы 2.x), но сохранённый аккаунт остаётся в списке. */
     fun ocLogout(): String {
         if (running) return "Дождись конца задачи."
         syncActiveAcc()
         runCatching { ocAuthFile.delete() }
         setActiveAcc("")
         refreshOcAccounts()
-        return "Вышел из OpenCode. Беседы сохранены; можно выбрать другой аккаунт или работать без входа."
+        if (!oc2) {
+            ocAccMsg = "Вышел из OpenCode. Беседы сохранены; можно выбрать другой аккаунт или работать без входа."
+            return ocAccMsg!!
+        }
+        ocAccMsg = "Выхожу из OpenCode…"
+        scope.launch {
+            runCatching { logoutOc2() }
+            refreshOcProviders()
+            refreshOcV2Providers()
+            ocAccMsg = "Вышел из OpenCode. Беседы сохранены; можно выбрать другой аккаунт или работать без входа."
+        }
+        return ocAccMsg!!
     }
 
     fun ocAccountDelete(name: String) {
@@ -5912,7 +6098,8 @@ class ChatController(
         if (ocModelsBusy || !linuxActive) return
         ocModelsBusy = true
         scope.launch {
-            val raw = runCatching { runFull(proxyEnv() + oc2Keys() + "opencode models", 90) }.getOrDefault("")
+            val modelsCmd = if (oc2) "opencode models --standalone" else "opencode models"
+            val raw = runCatching { runFull(proxyEnv() + oc2Keys() + modelsCmd, 60) }.getOrDefault("")
             ocModelList = raw.lines().map { it.trim() }.filter { it.contains('/') && !it.contains(' ') }.sorted()
             ocModelsBusy = false
         }
@@ -5921,6 +6108,10 @@ class ChatController(
     private val netErr = Regex("EAI_AGAIN|ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|fetch failed|socket hang up|Unable to connect|network is unreachable", RegexOption.IGNORE_CASE)
     private val rate429 = Regex("\\b429\\b|rate.?limit|too many requests", RegexOption.IGNORE_CASE)
     private var ocRetries = 0
+    /** id беседы и текст ошибки из событий stream-json текущего запуска. */
+    private var ocEventSession: String? = null
+    private var ocEventError: String? = null
+    private var ocTitleRefreshedFor: String? = null
 
     /** Разбор одной строки `opencode run --format json`: возвращает true, если строка обработана как событие. */
     // токены текущего запуска OpenCode (из событий step-finish, если OpenCode их прислал)
@@ -5948,10 +6139,12 @@ class ChatController(
         }
         fun str(o: kotlinx.serialization.json.JsonObject?, k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
         val type = str(obj, "type")
+        str(obj, "sessionID")?.takeIf { it.isNotBlank() }?.let { ocEventSession = it }
         val part = obj["part"] as? kotlinx.serialization.json.JsonObject
         if (part == null) {
             if (type == "error") {
                 val msg = ((obj["error"] as? kotlinx.serialization.json.JsonObject)?.let { str(it, "message") ?: it.toString() }) ?: line
+                ocEventError = msg
                 items += UiItem.Error(Secrets.mask(msg.take(800)))
                 lastRunFailed = true
             }
@@ -6018,6 +6211,11 @@ class ChatController(
             oc1Hinted = true
             items += UiItem.Notice("Теперь основная версия — OpenCode 2. Пока работает старая: открой «Настройки OpenCode» и нажми «Установить OpenCode 2».")
         }
+        if (oc2 && oc2Version.isBlank()) refreshOc2Version()
+        if (oc2 && oc2Outdated && !oc2UpdateHinted) {
+            oc2UpdateHinted = true
+            items += UiItem.Notice("Установлен OpenCode $oc2Version, а уже вышел $oc2Latest. Обнови: «Настройки OpenCode» → «Обновить OpenCode 2».")
+        }
         if (!isRetry && ocDailyBudget > 0) {
             val n = ocRunsToday()
             if (n >= ocDailyBudget) {
@@ -6051,15 +6249,16 @@ class ChatController(
             else -> ""
         }
         val cards = ocCards
-        if (!isRetry) { refreshOcProviders(); OpenCode2.freeModelWarning(ocProviders, ocModel.trim())?.let { items.add(items.lastIndex, UiItem.Notice(it)) } }
+        if (!isRetry) { refreshOcProviders(); OpenCode2.freeModelWarning((ocProviders + ocV2Providers).distinct(), ocModel.trim())?.let { items.add(items.lastIndex, UiItem.Notice(it)) } }
         val replyAt = items.indexOfFirst { it === reply }
-        val run = if (oc2) "opencode run --standalone --print-logs" else "opencode run --print-logs --log-level ERROR"
+        val run = if (oc2) "opencode run --standalone --print-logs --thinking" else "opencode run --print-logs --log-level ERROR"
         val cmd = proxyEnv() + oc2Keys() + (if (oc2) "" else perm) + run + (if (cards) " --format json" else "") + resume + model + " " + q
         val idx = replyAt
         val myRun = ++runId
         val runStart = System.currentTimeMillis()
         var retryScheduled = false
         ocTokIn = 0; ocTokOut = 0; ocTokCache = 0; ocTokSeen = false; ocStepCtx = 0; ocLastReasoning = ""; ocSteps = 0
+        ocEventSession = null; ocEventError = null
         job = scope.launch {
             var proc: Process? = null
             try {
@@ -6180,7 +6379,16 @@ class ChatController(
                         if (cards && clean.trimStart().startsWith("{")) {
                             val handled = withContext(Dispatchers.Main) {
                                 if (placeholder && idx < items.size) { items.removeAt(idx); placeholder = false }
-                                handleOcEvent(clean.trim(), parts) { stage, detail -> liveStage = stage; liveDetail = detail }
+                                val h = handleOcEvent(clean.trim(), parts) { stage, detail -> liveStage = stage; liveDetail = detail }
+                                val sid = ocEventSession
+                                if (sid != null && sid != ocSessionId) {
+                                    ocSessionId = sid
+                                    if (ocSessionTitle.isBlank() || ocSessionTitle == "Текущая беседа") {
+                                        ocSessionTitle = prompt.lineSequence().firstOrNull()?.trim()?.take(40).orEmpty().ifBlank { "Текущая беседа" }
+                                    }
+                                    persist()
+                                }
+                                h
                             }
                             if (!clean.trimEnd().endsWith("}")) badJson = true
                             if (handled) continue
@@ -6202,6 +6410,8 @@ class ChatController(
                     liveItem?.let { old -> withContext(Dispatchers.Main) { items.removeAll { it === old } } }
                 }
                 val code = withContext(Dispatchers.IO) { p.waitFor() }
+                val eventError = ocEventError
+                val success = code == 0 && eventError == null
                 if (startStalled) {
                     if (placeholder && idx < items.size && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
                     lastRunFailed = true
@@ -6220,7 +6430,13 @@ class ChatController(
                     return@launch
                 }
                 setOcContinue(true)
-                if (code == 0 && !permHold && !ocCompact && !ocFreshEach && ocSessionId == null) captureOcSession()
+                if (success && !permHold && !ocCompact && !ocFreshEach) {
+                    if (ocSessionId == null) captureOcSession()
+                    else if (ocTitleRefreshedFor != ocSessionId) {
+                        ocTitleRefreshedFor = ocSessionId
+                        refreshOcSessionTitle(ocSessionId!!)
+                    }
+                }
                 if (permHold) {
                     items += UiItem.Notice("⏸ Агент приостановлен: OpenCode просит доступ вне папки проекта. Реши в окне, времени сколько угодно.")
                     val decision = kotlinx.coroutines.CompletableDeferred<Boolean>()
@@ -6237,7 +6453,7 @@ class ChatController(
                 }
                 val text = buf.toString()
                 // Вопросы OpenCode приходят текстовым блоком QUESTIONS: показываем карточку, как в обычном чате
-                if (code == 0) withContext(Dispatchers.Main) { convertQuestionCards() }
+                if (success) withContext(Dispatchers.Main) { convertQuestionCards() }
                 if (text.contains("Web search request failed") || text.contains("Web search authentication failed") || text.contains("Web search rate limited")) {
                     items += UiItem.Notice(
                         if (Regex("HTTP\\s*402").containsMatchIn(text)) {
@@ -6250,20 +6466,20 @@ class ChatController(
                 if (text.contains("cannot ask the user questions")) {
                     items += UiItem.Notice("OpenCode не может задать вопрос своим инструментом в этом режиме: ответить ему некому. PocketCode подсказывает модели спрашивать карточкой — повтори запрос или напиши «задай вопрос карточкой».")
                 }
-                if (code != 0 && ocSessionId != null && OcSessionPick.isMissing(text)) {
+                if (!success && ocSessionId != null && OcSessionPick.isMissing(text)) {
                     ocSessionId = null; ocSessionTitle = ""; setOcContinue(false)
                     persist()
                     items += UiItem.Notice("Беседа не найдена в OpenCode (возможно, он сбросил свою базу). Следующее сообщение начнёт новую беседу.")
                 }
                 // Токены: точные из событий OpenCode, иначе оценка по длине текста (≈3 символа на токен)
                 if (ocTokSeen) recordUsage(ocTokIn, ocTokOut, ocTokCache)
-                else if (code == 0 && text.isNotBlank()) recordUsage(prompt.length / 3 + 1, text.length / 3 + 1, 0)
+                else if (success && text.isNotBlank()) recordUsage(prompt.length / 3 + 1, text.length / 3 + 1, 0)
                 if (ocTokSeen && ocStepCtx > 0) ocCtxTokens = ocStepCtx
                 collectOcPerms(text)
-                val freeLimit = stopped?.kind == OcErrLog.Kind.LIMIT || (code != 0 && text.contains("Free usage limit", ignoreCase = true))
+                val freeLimit = stopped?.kind == OcErrLog.Kind.LIMIT || (!success && text.contains("Free usage limit", ignoreCase = true))
                 val rate = !freeLimit && (stopped?.kind == OcErrLog.Kind.RATE || rate429.containsMatchIn(text))
                 val limited = freeLimit || rate
-                if (code == 0 && ocCompact) {
+                if (success && ocCompact) {
                     ocCompact = false
                     val summary = (items.lastOrNull { it is UiItem.Assistant } as? UiItem.Assistant)?.text.orEmpty()
                     if (summary.isNotBlank()) {
@@ -6272,15 +6488,15 @@ class ChatController(
                         ocCtxTokens = 0
                         items += UiItem.Notice("— Беседа сжата: следующий запрос начнёт новую сессию с этой сводкой —")
                     }
-                } else if (code == 0 && ocCtxTokens > 100_000) {
+                } else if (success && ocCtxTokens > 100_000) {
                     items += UiItem.Notice("Контекст беседы уже ≈ ${ocCtxTokens / 1000} тыс. токенов: запросы тяжёлые и быстрее упираются в лимиты. Можно «Сжать» беседу или сбросить сессию.")
                 }
-                if (code != 0) ocCompact = false
-                if (code == 0 && ocAutoCompact > 0 && ocCtxTokens > ocAutoCompact && !ocCompact) ocCompactSoon = true
-                if (code == 0 || !netErr.containsMatchIn(text)) ocHourAdd(code == 0)
-                ocLogAdd(when { code == 0 -> "ок"; freeLimit -> "лимит"; rate -> "429"; netErr.containsMatchIn(text) -> "сеть"; else -> "ошибка" }, code, runStart)
-                if (code != 0 && limited) accBump(true)
-                if (code != 0 && ocAutoSwitch && limited && (freeLimit || ocRetries >= 4)) {
+                if (!success) ocCompact = false
+                if (success && ocAutoCompact > 0 && ocCtxTokens > ocAutoCompact && !ocCompact) ocCompactSoon = true
+                if (success || !netErr.containsMatchIn(text)) ocHourAdd(success)
+                ocLogAdd(when { success -> "ок"; freeLimit -> "лимит"; rate -> "429"; netErr.containsMatchIn(text) -> "сеть"; else -> "ошибка" }, code, runStart)
+                if (!success && limited) accBump(true)
+                if (!success && ocAutoSwitch && limited && (freeLimit || ocRetries >= 4)) {
                     refreshOcAccounts()
                     val list = ocAccounts
                     if (list.size > 1 && ocSwitchTries < list.size - 1) {
@@ -6293,7 +6509,7 @@ class ChatController(
                         items += UiItem.Notice("Лимит на предыдущем аккаунте. Переключился на «$next» и повторяю запрос.")
                     }
                 }
-                if (!retryScheduled && code != 0 && ((limited && (freeLimit || ocRetries >= 4)) || (netErr.containsMatchIn(text) && ocRetries >= 2)) && ocFallbackModel.isNotBlank() && ocModel != ocFallbackModel && !ocFbUsed) {
+                if (!retryScheduled && !success && ((limited && (freeLimit || ocRetries >= 4)) || (netErr.containsMatchIn(text) && ocRetries >= 2)) && ocFallbackModel.isNotBlank() && ocModel != ocFallbackModel && !ocFbUsed) {
                     ocFbUsed = true
                     setOcModelValue(ocFallbackModel)
                     retryScheduled = true
@@ -6301,19 +6517,21 @@ class ChatController(
                     items += UiItem.Notice("Модель недоступна (лимит или сеть). Переключился на запасную «$ocFallbackModel» и повторяю запрос.")
                 }
                 if (retryScheduled) {
-                } else if (code != 0 && (netErr.containsMatchIn(text) || rate) && ocRetries < 4 && !(ocCtxTokens > 200_000 && text.contains("ECONNRESET"))) {
+                } else if (!success && (netErr.containsMatchIn(text) || rate) && ocRetries < 4 && !(ocCtxTokens > 200_000 && text.contains("ECONNRESET"))) {
                     ocRetries++
                     retryScheduled = true
                     ocRetryDelay = if (rate) ocRateRetryMin * 60_000L else 15_000L
                     items += UiItem.Notice((if (rate) "Сервер просит подождать (429, слишком частые запросы)." else "Сеть недоступна (${netErr.find(text)?.value}).") + " Повтор через ${if (ocRetryDelay >= 60_000) "${ocRetryDelay / 60_000} мин" else "${ocRetryDelay / 1000} с"}, попытка $ocRetries из 4." +
                         (if (!rate && ocRetries >= 2) "\nПохоже на ограничение связи у оператора (трафик к Cloudflare обрывается после ~16 КБ, так бывает в РФ). Помогут: другая сеть/Wi-Fi, VPN (добавь PocketCode в список приложений VPN) или прокси в «Диалоги OpenCode»." else ""))
-                } else if (code != 0) {
+                } else if (!success) {
                     lastRunFailed = true
                     if (freeLimit) { ocAddLong("ocHits", System.currentTimeMillis(), 50); ocStatsVersion++ }
                     scheduleOnReset(text, limited)
                     if (ocCtxTokens > 200_000 && text.contains("ECONNRESET")) items += UiItem.Notice("Беседа слишком большая (≈ ${ocCtxTokens / 1000} тыс. токенов): запрос не проходит по сети. Сбрось сессию с сохранением последних сообщений (⋮ → сброс), повторы тут не помогут.")
                         items += UiItem.Error(
-                        (stopped?.let { "OpenCode остановлен, сервер модели ответил: ${it.text}" } ?: "OpenCode завершился с кодом $code.") + resetNote(text) +
+                        (stopped?.let { "OpenCode остановлен, сервер модели ответил: ${it.text}" }
+                            ?: if (code != 0) "OpenCode завершился с кодом $code."
+                            else "OpenCode сообщил об ошибке: " + (eventError ?: "неизвестная ошибка").take(400)) + resetNote(text) +
                             (if (freeLimit) OcErrLog.limitHelp() else "") +
                             (if (stopped?.kind == OcErrLog.Kind.AUTH) "\n\n💡 Модель не пускает без входа или ключ неверный: «Диалоги OpenCode» → «Ключ OpenCode», либо выбери другую модель." else "") +
                             (if (text.isBlank() || text.contains("not found")) "\n\n💡 Похоже, OpenCode не установлен: ☰ → Терминал → «Установить OpenCode». Для его бесплатных моделей может понадобиться вход: ☰ → Диалоги OpenCode → «Ключ OpenCode»." else ""),
@@ -7187,6 +7405,7 @@ class ChatController(
         // Проект и его беседа OpenCode восстанавливаются после перезапуска процесса, иначе
         // первый же persist() перезаписал бы сохранённую беседу пустой и она бы потерялась.
         loadOcProject()
+        refreshOc2Version()
         sessionList = sessions.list()
         refreshBranches()
         // Оборванный ход подхватываем всегда, даже при «Новый чат при запуске»:

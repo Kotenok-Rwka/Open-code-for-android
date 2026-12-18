@@ -49,7 +49,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
     var showLog by remember { mutableStateOf(false) }
     val uiScope = androidx.compose.runtime.rememberCoroutineScope()
     var accMsg by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { if (!settings) vm.refreshOcSessions(); vm.refreshOcAccounts(); vm.refreshOcCustom() }
+    LaunchedEffect(Unit) { if (!settings) vm.refreshOcSessions(); vm.refreshOcAccounts(); vm.refreshOcCustom(); vm.refreshOc2Version(); vm.refreshOcV2Providers() }
     var exportFor by remember { mutableStateOf<ChatController.OcSession?>(null) }
     val mdLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/markdown"),
@@ -74,7 +74,15 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                         "Если ещё не установлен, нажми «Установить OpenCode 2», ход виден в Терминале. Выключи переключатель, чтобы вернуться на старую версию 1.x: беседы у версий свои.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    OutlinedButton(onClick = { vm.installOc2() }, enabled = !vm.termBusy) { Text("Установить OpenCode 2") }
+                    if (vm.oc2Version.isNotBlank()) {
+                        Text(
+                            "Установлена версия ${vm.oc2Version}" + if (vm.oc2Outdated) ", доступна ${vm.oc2Latest} — нажми «Обновить OpenCode 2»." else " (последняя).",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    OutlinedButton(onClick = { vm.installOc2() }, enabled = !vm.termBusy) {
+                        Text(if (vm.oc2Version.isNotBlank()) "Обновить OpenCode 2" else "Установить OpenCode 2")
+                    }
                 }
             }
             }
@@ -117,9 +125,9 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { accMsg = vm.ocAccountSave(accName); accName = "" }, enabled = accName.isNotBlank()) { Text("Сохранить текущий вход") }
-                        OutlinedButton(onClick = { accMsg = vm.ocLogout() }) { Text("Выйти") }
+                        OutlinedButton(onClick = { accMsg = null; vm.ocLogout() }) { Text("Выйти") }
                     }
-                    accMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    (accMsg ?: vm.ocAccMsg)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
@@ -241,8 +249,9 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                         "Ключ с opencode.ai (Zen или Go) или любого провайдера записывается в файл OpenCode внутри Linux. После этого модели этого провайдера работают в режиме OpenCode. Ключи не показываются.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    if (vm.ocProviders.isNotEmpty()) {
-                        vm.ocProviders.forEach { p ->
+                    val allProviders = (vm.ocProviders + vm.ocV2Providers).distinct()
+                    if (allProviders.isNotEmpty()) {
+                        allProviders.forEach { p ->
                             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                 Text("✓ $p", Modifier.weight(1f))
                                 TextButton(onClick = { vm.ocAuthRemove(p) }) { Text("Убрать") }
@@ -334,10 +343,15 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                         Column(Modifier.padding(10.dp)) {
                             Text((if (s.id in vm.ocPins) "📌 " else "") + vm.ocTitleOf(s), style = MaterialTheme.typography.titleSmall, maxLines = 2)
                             Text(s.updated.ifEmpty { s.id }, style = MaterialTheme.typography.labelSmall)
-                            Text(
-                                vm.ocPreviews[s.id]?.let { "…$it" } ?: "загружаю последнее сообщение…",
-                                style = MaterialTheme.typography.bodySmall, maxLines = 3,
-                            )
+                            val preview = vm.ocPreviews[s.id]
+                            if (preview != null) {
+                                Text("…$preview", style = MaterialTheme.typography.bodySmall, maxLines = 3)
+                            } else {
+                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Text("Последнее сообщение не загружено", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = { vm.loadOcPreview(s.id) }) { Text("Показать") }
+                                }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { vm.useOcSession(s); onOpened() }, enabled = !vm.running && !vm.ocSessionsBusy) {
                                     Text(if (vm.ocSessionId == s.id) "Выбрана" else "Открыть")
