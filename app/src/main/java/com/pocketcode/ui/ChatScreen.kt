@@ -591,6 +591,7 @@ fun ChatScreen(
                 }
                 if (vm.openCodeMode) {
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { modelDraft = vm.ocModel; vm.loadOcModels(); dlg = "ocmodel" }, label = { Text(vm.ocModel.ifBlank { "по умолчанию" }.take(22), maxLines = 1) }, leadingIcon = { Icon(AppIcons.Cpu, null, Modifier.size(16.dp)) })
+                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { vm.setOcTryAllValue(!vm.ocTryAll) }, label = { Text(if (vm.ocTryAll) "До конца ✓" else "До конца") })
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenOcSessions, label = { Text(if (vm.ocSessionId != null) vm.ocSessionTitle.take(16) else "Диалоги", maxLines = 1) }, leadingIcon = { Icon(AppIcons.History, null, Modifier.size(16.dp)) })
                     if (vm.ocCtxTokens > 60_000 && !vm.running) androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { vm.compactOcSession() }, label = { Text("Сжать ≈${vm.ocCtxTokens / 1000}к") })
                 } else if (vm.antigravityMode) {

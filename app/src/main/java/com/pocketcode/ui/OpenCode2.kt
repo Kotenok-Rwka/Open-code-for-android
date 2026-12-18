@@ -249,6 +249,48 @@ echo "код установки: 0"
         .replace("@FALLBACK@", FALLBACK_VERSION)
         .replace("@MINFREE@", MIN_FREE_KB.toString())
 
+    /** Разбор `opencode auth list --standalone --format json`: только сохранённые входы (type=credential), пары провайдер — подпись. */
+    fun parseAuthList(raw: String): List<Pair<String, String>> {
+        val t = raw.trim()
+        val s = t.indexOf('[').let { if (it >= 0) t.substring(it) else t }
+        val arr = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(s) as? JsonArray }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<Pair<String, String>>()
+        for (el in arr) {
+            val o = el as? JsonObject ?: continue
+            val id = str(o, "id").ifBlank { str(o, "name") }
+            if (id.isBlank()) continue
+            val conns = o["connections"] as? JsonArray ?: continue
+            for (c in conns) {
+                val co = c as? JsonObject ?: continue
+                if (str(co, "type") != "credential") continue
+                out += id to str(co, "label").ifBlank { str(co, "id") }.ifBlank { "вход" }
+            }
+        }
+        return out
+    }
+
+    /** JSON для `opencode auth import`: один ключ провайдера (OpenCode 2 хранит входы в своей базе). */
+    fun keyImportJson(provider: String, key: String, id: String): String = JsonArray(listOf(JsonObject(linkedMapOf(
+        "id" to JsonPrimitive(id),
+        "integrationID" to JsonPrimitive(provider),
+        "label" to JsonPrimitive("PocketCode"),
+        "active" to JsonPrimitive(true),
+        "value" to JsonObject(mapOf("type" to JsonPrimitive("key"), "key" to JsonPrimitive(key))),
+    )))).toString()
+
+    /** Порядок перебора моделей в режиме «работать до конца»: выбранная, запасная, остальные из списка. */
+    fun modelOrder(current: String, fallback: String, all: List<String>): List<String> {
+        val out = LinkedHashSet<String>()
+        out += current.trim()
+        if (fallback.isNotBlank()) out += fallback.trim()
+        all.forEach { if (it.isNotBlank()) out += it.trim() }
+        if (out.isEmpty()) out += ""
+        return out.toList()
+    }
+
+    /** Короткая подпись модели для сообщений. */
+    fun modelLabel(model: String): String = model.trim().ifEmpty { "по умолчанию" }
+
     /** Предупреждение: вход есть, но модель бесплатная (или не выбрана) — её лимит от входа не меняется. */
     fun freeModelWarning(providers: List<String>, model: String): String? {
         if (providers.none { it == "opencode" || it == "opencode-go" }) return null

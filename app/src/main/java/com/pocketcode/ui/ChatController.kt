@@ -2857,8 +2857,11 @@ class ChatController(
                 }
                 step("Вход OpenCode") {
                     refreshOcProviders(); refreshOcCustom(); refreshOcAccounts()
-                    if (ocProviders.isEmpty() && ocCustomProviders.isEmpty()) return@step "входа нет: только бесплатные модели со своими лимитами (☰ → Диалоги OpenCode → «Ключ OpenCode»)"
-                    "ключи: ${(ocProviders + ocCustomProviders).joinToString()}" + (if (ocActiveAccount.isNotEmpty()) ", аккаунт «$ocActiveAccount»" else "")
+                    if (oc2) runCatching { applyOc2Logins(oc2LoginsNow()) }
+                    val all = (ocProviders + ocCustomProviders + ocV2Providers).distinct()
+                    if (all.isEmpty()) return@step "вход не выполнен: работают только бесплатные модели со своим лимитом (войти: ☰ → Терминал → «Войти», ключ: «Настройки OpenCode» → «Ключ OpenCode»)"
+                    "ключи: ${all.joinToString()}" + (if (ocV2Logins.isNotEmpty()) ", вход OpenCode 2: ${ocV2Logins.joinToString()}" else "") +
+                        (if (ocActiveAccount.isNotEmpty()) ", сохранённый аккаунт «$ocActiveAccount»" else "")
                 }
                 if (ocCustomProviders.isNotEmpty()) step("Свой провайдер OpenCode") {
                     val r = ocCustomTest(ocCustomProviders.first())
@@ -3117,6 +3120,7 @@ class ChatController(
                 termProc = null
                 e.done = true
                 if (c.contains("OpenCode 2: установка")) refreshOc2Version()
+                if (Regex("opencode\\s+auth\\b").containsMatchIn(c)) { refreshOcProviders(); refreshOcV2Providers() }
             }
         }
     }
@@ -3880,7 +3884,7 @@ class ChatController(
     var backupPassword by mutableStateOf("")
 
     private val backupPrefKeys = listOf(
-        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin",
+        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin",
         "hostMode", "rootDelay", "rpmLimit", "ratePeriod", "learnDone", "savedModels", "fallbackChain", "profileRates", "sf_undo", "ocBudget", "ocListLim", "ocShowLim", "ocFresh", "ocExtMode", "ocModel", "ocCards", "themeMode", "palette", "amoled", "uiStyle", "reduceMotion", "templates", "stars", "ocPins", "ocTitles", "bigInput",
     )
 
@@ -5101,6 +5105,11 @@ class ChatController(
         val list = ocAccounts
         if (list.size < 2) return "Сохранённых аккаунтов меньше двух."
         val next = list[(list.indexOf(ocActiveAccount) + 1).mod(list.size)]
+        if (oc2) {
+            ocAccMsg = "Переключаю аккаунт «$next»…"
+            scope.launch { ocAccMsg = switchOc2Acc(next) }
+            return ocAccMsg!!
+        }
         return doAccountSwitch(next)
     }
 
@@ -5574,6 +5583,9 @@ class ChatController(
 
     fun installOc2() = termRun(if (linuxActive) OpenCode2.installCommand() else "echo 'Сначала установи и включи Linux в разделе «Проекты»'", 1800)
 
+    /** Команда входа в OpenCode: в 2.x без --standalone он ищет общий фоновый сервер. */
+    fun ocLoginCommand(): String = if (oc2) "opencode auth login --standalone" else "opencode auth login"
+
 
     /** Установка той версии, что нужна: 2.x, если пользователь сам не вернулся на 1.x. */
     private fun installCommandOc() = if (oc2Choice == "0") OpenCodeInstall.command() else OpenCode2.installCommand()
@@ -5664,6 +5676,19 @@ class ChatController(
     fun ocPermReset() { ocGranted.clear() }
     fun setOcFallbackValue(v: String) { ocFallbackModel = v.trim(); settingsStore.rawPut("ocFallback", v.trim()) }
     private var ocFbUsed = false
+
+    /** Режим «до конца»: при ошибке модели пробовать следующую, а после ответа продолжать задачу самому. */
+    var ocTryAll by mutableStateOf(settingsStore.rawGet("ocTryAll") == "1")
+        private set
+    fun setOcTryAllValue(v: Boolean) {
+        ocTryAll = v
+        settingsStore.rawPut("ocTryAll", if (v) "1" else "0")
+        if (!v) { ocTryActive = false; ocTryQueue.clear(); ocTryErrors.clear() }
+    }
+    private var ocTryActive = false
+    private val ocTryQueue = mutableListOf<String>()
+    private val ocTryErrors = mutableListOf<String>()
+    private var ocTryTotal = 1
 
     /** Пауза перед повтором при 429 (слишком частые запросы), минуты. */
     var ocRateRetryMin by mutableIntStateOf(settingsStore.rawGet("ocRateRetryMin")?.toIntOrNull() ?: 15)
@@ -5860,14 +5885,21 @@ class ChatController(
         return sb.toString()
     }
 
-    // --- ключи OpenCode (auth.json внутри Linux) ---
+    // --- ключи OpenCode (auth.json внутри Linux и база OpenCode 2) ---
     private val ocAuthFile: File get() = File(linuxEnv.rootfs, "root/.local/share/opencode/auth.json")
+    /** Сохранённые входы OpenCode 2 (экспорт из его базы) лежат в личной папке приложения. */
+    private val ocAccDir2: File get() = File(app.filesDir, "ocAccounts2")
     var ocProviders by mutableStateOf<List<String>>(emptyList())
         private set
     /** Провайдеры, сохранённые в базе OpenCode 2 (вход через терминал или ключ из базы). */
     var ocV2Providers by mutableStateOf<List<String>>(emptyList())
         private set
+    /** Подписи входов OpenCode 2 для экрана настроек: «провайдер (подпись)». */
+    var ocV2Logins by mutableStateOf<List<String>>(emptyList())
+        private set
     var ocAccMsg by mutableStateOf<String?>(null)
+        private set
+    var ocAuthMsg by mutableStateOf<String?>(null)
         private set
 
     private fun ocAuthRead(): MutableMap<String, kotlinx.serialization.json.JsonElement> = runCatching {
@@ -5876,20 +5908,21 @@ class ChatController(
 
     fun refreshOcProviders() { ocProviders = ocAuthRead().keys.toList() }
 
+    private suspend fun oc2LoginsNow(): List<Pair<String, String>> {
+        if (!linuxActive || !oc2) return emptyList()
+        val raw = runCatching { runFull(proxyEnv() + "opencode auth list --standalone --format json", 30) }.getOrDefault("")
+        return OpenCode2.parseAuthList(jsonStart(raw))
+    }
+
+    private fun applyOc2Logins(pairs: List<Pair<String, String>>) {
+        ocV2Providers = pairs.map { it.first }.distinct()
+        ocV2Logins = pairs.map { it.first + " (" + it.second + ")" }.distinct()
+    }
+
     /** Список входов OpenCode 2 из его базы (через `opencode auth list --format json`). */
     fun refreshOcV2Providers() {
-        if (!linuxActive || !oc2) { ocV2Providers = emptyList(); return }
-        scope.launch {
-            val raw = runCatching { runFull(proxyEnv() + "opencode auth list --standalone --format json", 30) }.getOrDefault("")
-            val arr = runCatching { Json.parseToJsonElement(jsonStart(raw)) as? JsonArray }.getOrNull()
-            ocV2Providers = arr?.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val id = (o["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
-                val conns = o["connections"] as? JsonArray ?: return@mapNotNull null
-                val hasStored = conns.any { (it as? JsonObject)?.let { c -> (c["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "credential" } == true }
-                if (hasStored) id else null
-            }.orEmpty()
-        }
+        if (!linuxActive || !oc2) { ocV2Providers = emptyList(); ocV2Logins = emptyList(); return }
+        scope.launch { runCatching { applyOc2Logins(oc2LoginsNow()) } }
     }
 
     /** Выход из сохранённых входов OpenCode 2: у каждого провайдера убираем его учётные записи. */
@@ -5913,24 +5946,68 @@ class ChatController(
         }
     }
 
+    /** Копирует текущий вход OpenCode 2 в личную папку приложения под именем [n]. true — вход OpenCode 2 был. */
+    private suspend fun exportOc2Acc(n: String): Boolean {
+        val raw = runCatching { runFull(proxyEnv() + "opencode auth export --standalone", 30) }.getOrDefault("")
+        val js = jsonStart(raw).trim()
+        val hasCreds = runCatching { (Json.parseToJsonElement(js) as? JsonArray)?.isNotEmpty() == true }.getOrDefault(false)
+        if (hasCreds) withContext(Dispatchers.IO) {
+            ocAccDir2.mkdirs()
+            File(ocAccDir2, "$n.json").writeText(js)
+        }
+        if (ocAuthFile.exists()) withContext(Dispatchers.IO) {
+            ocAccDir.mkdirs()
+            ocAuthFile.copyTo(File(ocAccDir, "$n.json"), overwrite = true)
+        }
+        return hasCreds
+    }
+
+    /** Добавляет ключ провайдера в базу OpenCode 2: сохранённый вход в базе важнее переменной окружения. */
+    private suspend fun addOc2Key(provider: String, key: String): Boolean {
+        if (!linuxActive || !oc2 || !oc2Installed()) return false
+        val id = "cred_pc_" + System.currentTimeMillis().toString(36)
+        val tmp = File(linuxEnv.rootfs, "root/.oc2/oc-key-import.json")
+        return try {
+            withContext(Dispatchers.IO) {
+                tmp.parentFile?.mkdirs()
+                tmp.writeText(OpenCode2.keyImportJson(provider, key, id))
+            }
+            runCatching { runFull(proxyEnv() + "opencode auth import --standalone '/root/.oc2/oc-key-import.json'", 30) }
+            applyOc2Logins(oc2LoginsNow())
+            provider in ocV2Providers
+        } catch (e: Throwable) {
+            false
+        } finally {
+            runCatching { tmp.delete() }
+        }
+    }
+
     fun ocAuthSet(provider: String, key: String): String {
         val p = provider.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "")
         if (p.isEmpty() || key.isBlank()) return "Укажи провайдера и ключ."
         if (!linuxEnv.isInstalled()) return "Сначала установи Linux."
+        val k = key.trim()
         return try {
             val m = ocAuthRead()
             m[p] = kotlinx.serialization.json.buildJsonObject {
                 put("type", kotlinx.serialization.json.JsonPrimitive("api"))
-                put("key", kotlinx.serialization.json.JsonPrimitive(key.trim()))
+                put("key", kotlinx.serialization.json.JsonPrimitive(k))
             }
             ocAuthFile.parentFile?.mkdirs()
             ocAuthFile.writeText(kotlinx.serialization.json.JsonObject(m).toString())
             runCatching { ocAuthFile.setReadable(false, false); ocAuthFile.setReadable(true, true); ocAuthFile.setWritable(true, true) }
-            Secrets.known = Secrets.known + key.trim()
+            Secrets.known = Secrets.known + k
             refreshOcProviders()
-            "Ключ для «$p» сохранён."
+            if (oc2 && linuxActive && oc2Installed()) {
+                scope.launch {
+                    val added = runCatching { addOc2Key(p, k) }.getOrDefault(false)
+                    ocAuthMsg = if (added) "Ключ для «$p» сохранён: он записан во вход OpenCode 2 и станет активным."
+                    else "Ключ для «$p» сохранён в PocketCode и передаётся OpenCode 2 переменной окружения."
+                }
+                "Сохраняю ключ «$p» в OpenCode 2…".also { ocAuthMsg = it }
+            } else "Ключ для «$p» сохранён.".also { ocAuthMsg = it }
         } catch (e: Throwable) {
-            "Не удалось записать: ${e.message}"
+            "Не удалось записать: ${e.message}".also { ocAuthMsg = it }
         }
     }
 
@@ -5941,8 +6018,9 @@ class ChatController(
         refreshOcProviders()
         if (oc2) scope.launch {
             runCatching { logoutOc2(provider) }
-            refreshOcV2Providers()
+            applyOc2Logins(runCatching { oc2LoginsNow() }.getOrDefault(emptyList()))
         }
+        ocAuthMsg = "Ключ «$provider» убран."
     }
 
     // --- свой провайдер OpenCode (OpenAI-совместимый адрес): ~/.config/opencode/opencode.json ---
@@ -6016,24 +6094,43 @@ class ChatController(
     private fun accName(n: String) = n.trim().replace(Regex("[^\\p{L}\\p{N}._ -]"), "").take(40)
 
     fun refreshOcAccounts() {
-        ocAccounts = ocAccDir.listFiles { f -> f.extension == "json" }?.map { it.nameWithoutExtension }?.sorted().orEmpty()
+        val legacy = ocAccDir.listFiles { f -> f.extension == "json" }?.map { it.nameWithoutExtension }.orEmpty()
+        val v2 = if (oc2) ocAccDir2.listFiles { f -> f.extension == "json" }?.map { it.nameWithoutExtension }.orEmpty() else emptyList()
+        ocAccounts = (legacy + v2).distinct().sorted()
         refreshOcProviders()
     }
 
     private fun setActiveAcc(n: String) { ocActiveAccount = n; settingsStore.rawPut("ocAccount", n) }
 
-    /** Сохраняет текущий вход (auth.json) под именем. */
+    /** Сохраняет текущий вход под именем: в 2.x — экспорт входов из базы OpenCode, плюс ключи из auth.json. */
     fun ocAccountSave(name: String): String {
         val n = accName(name)
-        if (n.isEmpty()) return "Введи название аккаунта."
-        if (!ocAuthFile.exists()) return "Сейчас в OpenCode нет входа: добавь ключ или войди (☰ → Терминал → «Войти»)."
-        return try {
-            ocAccDir.mkdirs()
-            ocAuthFile.copyTo(File(ocAccDir, "$n.json"), overwrite = true)
-            setActiveAcc(n)
-            refreshOcAccounts()
-            "Аккаунт «$n» сохранён."
-        } catch (e: Throwable) { "Не удалось сохранить: ${e.message}" }
+        if (n.isEmpty()) return "Введи название аккаунта.".also { ocAccMsg = it }
+        if (!oc2) {
+            if (!ocAuthFile.exists()) return "Сейчас в OpenCode нет входа: добавь ключ или войди (☰ → Терминал → «Войти»).".also { ocAccMsg = it }
+            return try {
+                ocAccDir.mkdirs()
+                ocAuthFile.copyTo(File(ocAccDir, "$n.json"), overwrite = true)
+                setActiveAcc(n)
+                refreshOcAccounts()
+                "Аккаунт «$n» сохранён.".also { ocAccMsg = it }
+            } catch (e: Throwable) { "Не удалось сохранить: ${e.message}".also { ocAccMsg = it } }
+        }
+        ocAccMsg = "Сохраняю вход OpenCode 2…"
+        scope.launch {
+            val msg = try {
+                val hadV2 = exportOc2Acc(n)
+                val hadLegacy = File(ocAccDir, "$n.json").exists()
+                if (!hadV2 && !hadLegacy) "Сейчас в OpenCode нет входа: войди (☰ → Терминал → «Войти») или сохрани ключ в «Ключ OpenCode»."
+                else {
+                    setActiveAcc(n)
+                    refreshOcAccounts()
+                    if (hadV2) "Аккаунт «$n» сохранён: вход OpenCode 2" + (if (hadLegacy) " и ключи." else ".") else "Аккаунт «$n» сохранён: ключи из «Ключ OpenCode»."
+                }
+            } catch (e: Throwable) { "Не удалось сохранить: ${e.message}" }
+            ocAccMsg = msg
+        }
+        return ocAccMsg!!
     }
 
     private fun syncActiveAcc() {
@@ -6043,8 +6140,42 @@ class ChatController(
     }
 
     fun ocAccountSwitch(name: String): String {
-        if (running) return "Дождись конца задачи."
-        return doAccountSwitch(name)
+        if (running) return "Дождись конца задачи.".also { ocAccMsg = it }
+        if (oc2) {
+            ocAccMsg = "Переключаю аккаунт «$name»…"
+            scope.launch { ocAccMsg = switchOc2Acc(name) }
+            return ocAccMsg!!
+        }
+        return doAccountSwitch(name).also { ocAccMsg = it }
+    }
+
+    /** Переключение аккаунта в OpenCode 2: сохраняем текущий вход, выходим из всех и импортируем сохранённый. */
+    private suspend fun switchOc2Acc(name: String): String {
+        val src2 = File(ocAccDir2, "$name.json")
+        val src1 = File(ocAccDir, "$name.json")
+        if (!src2.exists() && !src1.exists()) return "Аккаунт не найден."
+        return try {
+            if (ocActiveAccount.isNotEmpty() && ocActiveAccount != name) runCatching { exportOc2Acc(ocActiveAccount) }
+            runCatching { logoutOc2() }
+            if (src2.exists()) {
+                val tmp = File(linuxEnv.rootfs, "root/.oc2/oc-acc-import.json")
+                withContext(Dispatchers.IO) {
+                    tmp.parentFile?.mkdirs()
+                    tmp.writeText(src2.readText())
+                }
+                runCatching { runFull(proxyEnv() + "opencode auth import --standalone '/root/.oc2/oc-acc-import.json'", 30) }
+                runCatching { tmp.delete() }
+            }
+            if (src1.exists()) {
+                ocAuthFile.parentFile?.mkdirs()
+                src1.copyTo(ocAuthFile, overwrite = true)
+                runCatching { ocAuthFile.setReadable(false, false); ocAuthFile.setReadable(true, true); ocAuthFile.setWritable(true, true) }
+            } else runCatching { ocAuthFile.delete() }
+            setActiveAcc(name)
+            refreshOcAccounts()
+            applyOc2Logins(runCatching { oc2LoginsNow() }.getOrDefault(emptyList()))
+            "Выбран аккаунт «$name». Беседы OpenCode остались на месте."
+        } catch (e: Throwable) { "Не удалось переключить: ${e.message}" }
     }
 
     private fun doAccountSwitch(name: String): String {
@@ -6064,26 +6195,31 @@ class ChatController(
     /** Выход: вход убирается из OpenCode (и из базы 2.x), но сохранённый аккаунт остаётся в списке. */
     fun ocLogout(): String {
         if (running) return "Дождись конца задачи."
+        if (oc2) {
+            ocAccMsg = "Выхожу из OpenCode…"
+            scope.launch {
+                if (ocActiveAccount.isNotEmpty()) runCatching { exportOc2Acc(ocActiveAccount) }
+                runCatching { logoutOc2() }
+                runCatching { ocAuthFile.delete() }
+                setActiveAcc("")
+                refreshOcProviders()
+                refreshOcAccounts()
+                applyOc2Logins(runCatching { oc2LoginsNow() }.getOrDefault(emptyList()))
+                ocAccMsg = "Вышел из OpenCode. Беседы сохранены; можно выбрать другой аккаунт или работать без входа."
+            }
+            return ocAccMsg!!
+        }
         syncActiveAcc()
         runCatching { ocAuthFile.delete() }
         setActiveAcc("")
         refreshOcAccounts()
-        if (!oc2) {
-            ocAccMsg = "Вышел из OpenCode. Беседы сохранены; можно выбрать другой аккаунт или работать без входа."
-            return ocAccMsg!!
-        }
-        ocAccMsg = "Выхожу из OpenCode…"
-        scope.launch {
-            runCatching { logoutOc2() }
-            refreshOcProviders()
-            refreshOcV2Providers()
-            ocAccMsg = "Вышел из OpenCode. Беседы сохранены; можно выбрать другой аккаунт или работать без входа."
-        }
+        ocAccMsg = "Вышел из OpenCode. Беседы сохранены; можно выбрать другой аккаунт или работать без входа."
         return ocAccMsg!!
     }
 
     fun ocAccountDelete(name: String) {
         runCatching { File(ocAccDir, "$name.json").delete() }
+        runCatching { File(ocAccDir2, "$name.json").delete() }
         if (ocActiveAccount == name) setActiveAcc("")
         refreshOcAccounts()
     }
@@ -6094,13 +6230,20 @@ class ChatController(
     var ocModelsBusy by mutableStateOf(false)
         private set
 
+    private suspend fun fetchOcModels(): List<String> {
+        if (!linuxActive) return emptyList()
+        val modelsCmd = if (oc2) "opencode models --standalone" else "opencode models"
+        val raw = runCatching { runFull(proxyEnv() + oc2Keys() + modelsCmd, 60) }.getOrDefault("")
+        val list = raw.lines().map { it.trim() }.filter { it.contains('/') && !it.contains(' ') }.sorted()
+        if (list.isNotEmpty()) ocModelList = list
+        return list
+    }
+
     fun loadOcModels() {
         if (ocModelsBusy || !linuxActive) return
         ocModelsBusy = true
         scope.launch {
-            val modelsCmd = if (oc2) "opencode models --standalone" else "opencode models"
-            val raw = runCatching { runFull(proxyEnv() + oc2Keys() + modelsCmd, 60) }.getOrDefault("")
-            ocModelList = raw.lines().map { it.trim() }.filter { it.contains('/') && !it.contains(' ') }.sorted()
+            runCatching { fetchOcModels() }
             ocModelsBusy = false
         }
     }
@@ -6226,7 +6369,13 @@ class ChatController(
         }
         if (!isRetry && ocFreshEach) { ocSessionId = null; ocSessionTitle = ""; setOcContinue(false) }
         if (currentId == null) currentId = UUID.randomUUID().toString()
-        if (!isRetry) { items += UiItem.User(shown, 0, System.currentTimeMillis()); ocRetries = 0; ocSwitchTries = 0; ocFbUsed = false; ocAddLong("ocRuns", System.currentTimeMillis(), 300); accBump(false) }
+        if (!isRetry) {
+            items += UiItem.User(shown, 0, System.currentTimeMillis())
+            ocRetries = 0; ocSwitchTries = 0; ocFbUsed = false; ocRetryPrompt = null
+            ocAddLong("ocRuns", System.currentTimeMillis(), 300); accBump(false)
+            ocTryErrors.clear(); ocTryQueue.clear(); ocTryTotal = 1
+            ocTryActive = ocTryAll
+        }
         val reply = UiItem.Assistant("⏳ OpenCode запускается и думает… (в Linux на телефоне первый ответ может идти минуту)", System.currentTimeMillis())
         items += reply
         var placeholder = true
@@ -6262,6 +6411,11 @@ class ChatController(
         job = scope.launch {
             var proc: Process? = null
             try {
+                if (!isRetry && ocTryAll) {
+                    val all = if (ocModelList.isEmpty()) runCatching { fetchOcModels() }.getOrDefault(emptyList()) else ocModelList
+                    val order = OpenCode2.modelOrder(ocModel, ocFallbackModel, all)
+                    ocTryQueue.clear(); ocTryQueue.addAll(order.drop(1)); ocTryTotal = order.size
+                }
                 if (!isRetry) runCatching { snapshots.create(currentProject, workspace.root, prompt) }
                 if (oc2) runCatching { withContext(Dispatchers.IO) { writeOc2Config() } }
                 // Зависшие процессы opencode от прошлых запусков держат блокировку базы и новые запуски молчат: убираем их (если не идёт другая вкладка)
@@ -6414,19 +6568,37 @@ class ChatController(
                 val success = code == 0 && eventError == null
                 if (startStalled) {
                     if (placeholder && idx < items.size && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
-                    lastRunFailed = true
                     ocLogAdd("ошибка", code, runStart)
-                    val diag = runCatching { withContext(Dispatchers.IO) { linuxShell.run(proxyEnv() + OcStartWatch.DIAG_SCRIPT, workspace.root, 60) } }.getOrDefault("")
-                    items += UiItem.Error(OcStartWatch.stalledMessage(OcStartWatch.findings(Secrets.mask(diag))))
+                    val prev = ocModel
+                    val next = if (ocTryActive) ocTryQueue.removeFirstOrNull() else null
+                    if (next != null) {
+                        ocTryErrors += OpenCode2.modelLabel(prev) + " — не запустилась"
+                        setOcModelValue(next)
+                        retryScheduled = true; ocRetryDelay = 2_000L; ocRetryPrompt = sentPrompt
+                        items += UiItem.Notice("Модель «${OpenCode2.modelLabel(prev)}» не запустилась. Пробую следующую: «${OpenCode2.modelLabel(next)}» (${ocTryTotal - ocTryQueue.size} из $ocTryTotal).")
+                    } else {
+                        lastRunFailed = true
+                        val diag = runCatching { withContext(Dispatchers.IO) { linuxShell.run(proxyEnv() + OcStartWatch.DIAG_SCRIPT, workspace.root, 60) } }.getOrDefault("")
+                        items += UiItem.Error(OcStartWatch.stalledMessage(OcStartWatch.findings(Secrets.mask(diag))))
+                    }
                     return@launch
                 }
                 if (placeholder && idx < items.size && (cards || stopped != null || midStalled) && (items[idx] as? UiItem.Assistant)?.text?.startsWith("⏳") == true) items.removeAt(idx)
                 if (midStalled) {
-                    lastRunFailed = true
                     setOcContinue(true)
                     if (ocTokSeen) recordUsage(ocTokIn, ocTokOut, ocTokCache)
                     ocLogAdd("зависание", code, runStart)
-                    items += UiItem.Error("OpenCode молчал ${OcErrLog.STALL_SEC / 60} минут посреди задачи, поэтому я его остановил. Сделанные изменения в файлах остались. Напиши «продолжай» или смени модель.")
+                    val prev = ocModel
+                    val next = if (ocTryActive) ocTryQueue.removeFirstOrNull() else null
+                    if (next != null) {
+                        ocTryErrors += OpenCode2.modelLabel(prev) + " — зависла (тишина ${OcErrLog.STALL_SEC / 60} мин)"
+                        setOcModelValue(next)
+                        retryScheduled = true; ocRetryDelay = 2_000L; ocRetryPrompt = sentPrompt
+                        items += UiItem.Notice("Модель «${OpenCode2.modelLabel(prev)}» зависла. Пробую следующую: «${OpenCode2.modelLabel(next)}» (${ocTryTotal - ocTryQueue.size} из $ocTryTotal).")
+                    } else {
+                        lastRunFailed = true
+                        items += UiItem.Error("OpenCode молчал ${OcErrLog.STALL_SEC / 60} минут посреди задачи, поэтому я его остановил. Сделанные изменения в файлах остались. Напиши «продолжай» или смени модель.")
+                    }
                     return@launch
                 }
                 setOcContinue(true)
@@ -6453,6 +6625,7 @@ class ChatController(
                 }
                 val text = buf.toString()
                 // Вопросы OpenCode приходят текстовым блоком QUESTIONS: показываем карточку, как в обычном чате
+                val hadQuestions = success && (items.lastOrNull { it is UiItem.Assistant } as? UiItem.Assistant)?.let { parseQuestionCards(it.text) != null } == true
                 if (success) withContext(Dispatchers.Main) { convertQuestionCards() }
                 if (text.contains("Web search request failed") || text.contains("Web search authentication failed") || text.contains("Web search rate limited")) {
                     items += UiItem.Notice(
@@ -6501,6 +6674,18 @@ class ChatController(
                 if (success || !netErr.containsMatchIn(text)) ocHourAdd(success)
                 ocLogAdd(when { success -> "ок"; freeLimit -> "лимит"; rate -> "429"; netErr.containsMatchIn(text) -> "сеть"; else -> "ошибка" }, code, runStart)
                 if (!success && limited) accBump(true)
+                if (success && ocTryActive) {
+                    if (ocTryErrors.isNotEmpty()) {
+                        items += UiItem.Notice("Сработала модель «${OpenCode2.modelLabel(ocModel)}» (до неё не сработало моделей: ${ocTryErrors.size}).")
+                        ocTryErrors.clear()
+                    }
+                    // Режим «до конца»: даже если модель сказала «готово», продолжаем задачу, пока не попросит пользователя (карточка вопросов)
+                    if (!ocFreshEach && !ocCompact && !hadQuestions && !retryScheduled && !overDailyLimit() && (ocDailyBudget <= 0 || ocRunsToday() < ocDailyBudget)) {
+                        retryScheduled = true
+                        ocRetryDelay = 1_500L
+                        ocRetryPrompt = OC_KEEP_GOING
+                    }
+                }
                 if (!success && ocAutoSwitch && limited && (freeLimit || ocRetries >= 4)) {
                     refreshOcAccounts()
                     val list = ocAccounts
@@ -6508,21 +6693,45 @@ class ChatController(
                         val cur = list.indexOf(ocActiveAccount)
                         val next = list[(cur + 1).mod(list.size)]
                         ocSwitchTries++
-                        doAccountSwitch(next)
-                        retryScheduled = true
-                        ocRetryDelay = 3_000L
-                        items += UiItem.Notice("Лимит на предыдущем аккаунте. Переключился на «$next» и повторяю запрос.")
+                        val sw = if (oc2) switchOc2Acc(next) else doAccountSwitch(next)
+                        if (!sw.startsWith("Аккаунт не найден") && !sw.startsWith("Не удалось")) {
+                            if (oc2) ocAccMsg = sw
+                            retryScheduled = true
+                            ocRetryDelay = if (oc2) 5_000L else 3_000L
+                            items += UiItem.Notice("Лимит на предыдущем аккаунте. Переключился на «$next» и повторяю запрос.")
+                        }
                     }
                 }
-                if (!retryScheduled && !success && ((limited && (freeLimit || ocRetries >= 4)) || (netErr.containsMatchIn(text) && ocRetries >= 2)) && ocFallbackModel.isNotBlank() && ocModel != ocFallbackModel && !ocFbUsed) {
+                if (!retryScheduled && !success && ocTryActive) {
+                    val reason = stopped?.text ?: eventError ?: when {
+                        freeLimit -> "лимит бесплатных моделей"
+                        rate -> "слишком частые запросы (429)"
+                        netErr.containsMatchIn(text) -> "сеть: " + (netErr.find(text)?.value ?: "нет связи")
+                        else -> "ошибка, код $code"
+                    }
+                    val short = reason.replace(Regex("\\s+"), " ").trim().take(120)
+                    val prevModel = ocModel
+                    ocTryErrors += OpenCode2.modelLabel(prevModel) + " — " + short
+                    if (freeLimit) { ocAddLong("ocHits", System.currentTimeMillis(), 50); ocStatsVersion++ }
+                    val next = ocTryQueue.removeFirstOrNull()
+                    if (next != null) {
+                        setOcModelValue(next)
+                        retryScheduled = true; ocRetryDelay = 2_000L; ocRetryPrompt = sentPrompt
+                        items += UiItem.Notice("Модель «${OpenCode2.modelLabel(prevModel)}» не сработала (${short.take(90)}). Пробую следующую: «${OpenCode2.modelLabel(next)}» (${ocTryTotal - ocTryQueue.size} из $ocTryTotal).")
+                    } else {
+                        items += UiItem.Notice("Все модели перебраны: ${ocTryErrors.size}. Ни одна не сработала.")
+                    }
+                }
+                if (!retryScheduled && !ocTryActive && !success && ((limited && (freeLimit || ocRetries >= 4)) || (netErr.containsMatchIn(text) && ocRetries >= 2)) && ocFallbackModel.isNotBlank() && ocModel != ocFallbackModel && !ocFbUsed) {
                     ocFbUsed = true
                     setOcModelValue(ocFallbackModel)
                     retryScheduled = true
                     ocRetryDelay = 3_000L
+                    ocRetryPrompt = sentPrompt
                     items += UiItem.Notice("Модель недоступна (лимит или сеть). Переключился на запасную «$ocFallbackModel» и повторяю запрос.")
                 }
                 if (retryScheduled) {
-                } else if (!success && (netErr.containsMatchIn(text) || rate) && ocRetries < 4 && !(ocCtxTokens > 200_000 && text.contains("ECONNRESET"))) {
+                } else if (!ocTryActive && !success && (netErr.containsMatchIn(text) || rate) && ocRetries < 4 && !(ocCtxTokens > 200_000 && text.contains("ECONNRESET"))) {
                     ocRetries++
                     retryScheduled = true
                     ocRetryDelay = if (rate) ocRateRetryMin * 60_000L else 15_000L
@@ -6530,11 +6739,14 @@ class ChatController(
                         (if (!rate && ocRetries >= 2) "\nПохоже на ограничение связи у оператора (трафик к Cloudflare обрывается после ~16 КБ, так бывает в РФ). Помогут: другая сеть/Wi-Fi, VPN (добавь PocketCode в список приложений VPN) или прокси в «Диалоги OpenCode»." else ""))
                 } else if (!success) {
                     lastRunFailed = true
-                    if (freeLimit) { ocAddLong("ocHits", System.currentTimeMillis(), 50); ocStatsVersion++ }
+                    val wasTry = ocTryActive
+                    if (freeLimit && !wasTry) { ocAddLong("ocHits", System.currentTimeMillis(), 50); ocStatsVersion++ }
                     scheduleOnReset(text, limited)
+                    val allTried = if (ocTryErrors.isNotEmpty()) "Перебрал все доступные модели (${ocTryErrors.size}), ни одна не сработала:\n" + ocTryErrors.joinToString("\n") { "• " + it } + "\n\n" else ""
+                    ocTryActive = false; ocTryErrors.clear(); ocTryQueue.clear()
                     if (ocCtxTokens > 200_000 && text.contains("ECONNRESET")) items += UiItem.Notice("Беседа слишком большая (≈ ${ocCtxTokens / 1000} тыс. токенов): запрос не проходит по сети. Сбрось сессию с сохранением последних сообщений (⋮ → сброс), повторы тут не помогут.")
                         items += UiItem.Error(
-                        (stopped?.let { "OpenCode остановлен, сервер модели ответил: ${it.text}" }
+                        allTried + (stopped?.let { "OpenCode остановлен, сервер модели ответил: ${it.text}" }
                             ?: if (code != 0) "OpenCode завершился с кодом $code."
                             else "OpenCode сообщил об ошибке: " + (eventError ?: "неизвестная ошибка").take(400)) + resetNote(text) +
                             (if (freeLimit) OcErrLog.limitHelp() else "") +
@@ -6886,6 +7098,7 @@ class ChatController(
         // Отмена завершает задачу: «принимать правки до конца задачи» и флаг сжатия больше не действуют.
         editsAllowedThisRun = false
         ocCompact = false
+        ocTryActive = false; ocTryQueue.clear(); ocTryErrors.clear()
         offerPendingUpdate()
         streamingIndex = null
         approval?.result?.complete(false)
@@ -7446,5 +7659,6 @@ class ChatController(
         private val serviceUsers = java.util.concurrent.atomic.AtomicInteger(0)
         private const val BRANCH_PREFIX = "🌿 "
         private const val RESUME_PROMPT = "Продолжай с того места, где остановился, и доведи задачу до конца."
+        private const val OC_KEEP_GOING = "Продолжай работу над задачей. Не останавливайся, даже если кажется, что всё готово: проверь результат, найди недоделанное и заверши задачу полностью."
     }
 }

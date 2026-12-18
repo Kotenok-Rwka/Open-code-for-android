@@ -109,7 +109,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                             AssistChip(onClick = { vm.termRun("opencode --version") }, label = { Text("Версия") })
                             AssistChip(onClick = { vm.termRun("opencode models 2>&1 | head -n 40", 300) }, label = { Text("Список моделей") })
                             AssistChip(onClick = { cmd = "opencode run \"привет\"" }, label = { Text("Пример запуска") })
-                            AssistChip(onClick = { tty = true; vm.termRun("opencode auth login", 600, true) }, label = { Text("Войти (auth login)") })
+                            AssistChip(onClick = { tty = true; vm.termRun(vm.ocLoginCommand(), 600, true) }, label = { Text("Войти (auth login)") })
                             AssistChip(onClick = { vm.termRun("opencode stats", 120) }, label = { Text("Статистика") })
                         }
                         Text(

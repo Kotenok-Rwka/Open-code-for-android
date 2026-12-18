@@ -109,6 +109,36 @@ class OpenCode2Test {
     }
 
     @Test
+    fun parsesV2AuthListAndBuildsImport() {
+        val raw = "[{\"id\":\"opencode\",\"name\":\"OpenCode\",\"connections\":[{\"type\":\"credential\",\"id\":\"cred_1\",\"label\":\"default\"},{\"type\":\"env\",\"name\":\"OPENCODE_API_KEY\"}]},{\"id\":\"envonly\",\"name\":\"E\",\"connections\":[{\"type\":\"env\",\"name\":\"X\"}]}]"
+        assertEquals(listOf("opencode" to "default"), OpenCode2.parseAuthList(raw))
+        assertTrue(OpenCode2.parseAuthList("\u043d\u0435 json").isEmpty())
+        val js = OpenCode2.keyImportJson("opencode", "sk-a'b\"c", "cred_pc_1")
+        val arr = Json.parseToJsonElement(js) as kotlinx.serialization.json.JsonArray
+        val o = arr[0] as kotlinx.serialization.json.JsonObject
+        assertEquals("opencode", (o["integrationID"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals(true, (o["active"] as kotlinx.serialization.json.JsonPrimitive).content.toBoolean())
+        val value = o["value"] as kotlinx.serialization.json.JsonObject
+        assertEquals("key", (value["type"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("sk-a'b\"c", (value["key"] as kotlinx.serialization.json.JsonPrimitive).content)
+    }
+
+    @Test
+    fun modelOrderStartsFromChosenThenFallbackThenAll() {
+        assertEquals(listOf("a/1", "b/2", "c/3"), OpenCode2.modelOrder("a/1", "b/2", listOf("a/1", "c/3", "b/2")))
+        assertEquals(listOf("a/1"), OpenCode2.modelOrder("a/1", "", emptyList()))
+        assertEquals(listOf(""), OpenCode2.modelOrder("", "", emptyList()))
+        assertEquals("\u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e", OpenCode2.modelLabel(""))
+    }
+
+    @Test
+    fun limitHelpExplainsAccountDoesNotResetFreeLimit() {
+        val s = com.pocketcode.ui.OcErrLog.limitHelp()
+        assertTrue(s.contains("\u0432\u0445\u043e\u0434") && s.contains("\u043d\u0435 \u0441\u0431\u0440\u0430\u0441\u044b\u0432\u0430"))
+        assertTrue(s.contains("IP"))
+    }
+
+    @Test
     fun installScriptHasValidSyntax() {
         val s = OpenCode2.installCommand()
         assertTrue(!s.contains("§") && !s.contains("@DIR@") && !s.contains("@ENV@"))

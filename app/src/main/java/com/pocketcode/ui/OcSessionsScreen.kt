@@ -48,7 +48,6 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
     var renameText by remember { mutableStateOf("") }
     var showLog by remember { mutableStateOf(false) }
     val uiScope = androidx.compose.runtime.rememberCoroutineScope()
-    var accMsg by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { if (!settings) vm.refreshOcSessions(); vm.refreshOcAccounts(); vm.refreshOcCustom(); vm.refreshOc2Version(); vm.refreshOcV2Providers() }
     var exportFor by remember { mutableStateOf<ChatController.OcSession?>(null) }
     val mdLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -101,21 +100,24 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Аккаунты OpenCode", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Беседы хранятся отдельно от входа, поэтому при смене или выходе из аккаунта они остаются. Чтобы добавить второй аккаунт: выйди, войди другим (поле ключа ниже или ☰ → Терминал → «Войти»), затем сохрани его здесь под именем.",
+                        "Беседы хранятся отдельно от входа, поэтому при смене или выходе из аккаунта они остаются. Чтобы добавить второй аккаунт: выйди, войди другим (поле ключа ниже или ☰ → Терминал → «Войти»), затем сохрани его здесь под именем. В OpenCode 2 вход хранится в его базе, и «Сохранить текущий вход» сам сохраняет его через экспорт.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    val logins = (vm.ocProviders + vm.ocV2Logins).distinct()
+                    Text(if (logins.isNotEmpty()) "Вход в OpenCode: ${logins.joinToString()}" else "Вход в OpenCode сейчас не выполнен", style = MaterialTheme.typography.labelMedium)
+                    Text(if (vm.ocActiveAccount.isNotEmpty()) "Сохранённый аккаунт: ${vm.ocActiveAccount}" else "Сохранённый аккаунт не выбран", style = MaterialTheme.typography.labelSmall)
+                    Text("Бесплатный лимит OpenCode вход не сбрасывает: сервис считает его по аккаунту и сети (IP). Если лимит кончился, помогает смена сети или VPN, другой аккаунт, тариф Go/Zen или ключ другого провайдера.", style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("При лимите сам переключиться на другой аккаунт и повторить", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         AppSwitch(checked = vm.ocAutoSwitch, onCheckedChange = { vm.setOcAutoSwitchValue(it) })
                     }
-                    Text(if (vm.ocActiveAccount.isNotEmpty()) "Сейчас: ${vm.ocActiveAccount}" else "Сейчас: без сохранённого аккаунта", style = MaterialTheme.typography.labelMedium)
                     vm.ocAccounts.forEach { a ->
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text((if (a == vm.ocActiveAccount) "● " else "○ ") + a)
                                 Text(vm.accStatsText(a), style = MaterialTheme.typography.labelSmall)
                             }
-                            TextButton(onClick = { accMsg = vm.ocAccountSwitch(a) }, enabled = a != vm.ocActiveAccount) { Text("Выбрать") }
+                            TextButton(onClick = { vm.ocAccountSwitch(a) }, enabled = a != vm.ocActiveAccount) { Text("Выбрать") }
                             TextButton(onClick = { vm.ocAccountDelete(a) }) { Text("✕") }
                         }
                     }
@@ -124,10 +126,10 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                         label = { Text("Название (например, «Основной»)") }, modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { accMsg = vm.ocAccountSave(accName); accName = "" }, enabled = accName.isNotBlank()) { Text("Сохранить текущий вход") }
-                        OutlinedButton(onClick = { accMsg = null; vm.ocLogout() }) { Text("Выйти") }
+                        Button(onClick = { vm.ocAccountSave(accName); accName = "" }, enabled = accName.isNotBlank()) { Text("Сохранить текущий вход") }
+                        OutlinedButton(onClick = { vm.ocLogout() }) { Text("Выйти") }
                     }
-                    (accMsg ?: vm.ocAccMsg)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    vm.ocAccMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
@@ -244,9 +246,21 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
             }
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Работать до конца (перебор моделей)", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        AppSwitch(checked = vm.ocTryAll, onCheckedChange = { vm.setOcTryAllValue(it) })
+                    }
+                    Text(
+                        "Включено: дал задачу — приложение работает, пока не нажмёшь «Стоп». Если модель ответила ошибкой (лимит, 429, вход, сеть), оно само переключается на следующую модель и повторяет задачу. Если модель написала «готово», оно всё равно продолжает: просит проверить и доделать. Остановится, только когда ошибка будет у всех моделей или когда модель задаст вопрос карточкой.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Ключ OpenCode", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Ключ с opencode.ai (Zen или Go) или любого провайдера записывается в файл OpenCode внутри Linux. После этого модели этого провайдера работают в режиме OpenCode. Ключи не показываются.",
+                        "Ключ с opencode.ai (Zen или Go) или любого провайдера записывается в настройки PocketCode. В OpenCode 2 он сразу добавляется в его вход (базу), поэтому работает, даже если там уже есть другой вход. После этого модели этого провайдера работают в режиме OpenCode. Ключи не показываются.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     val allProviders = (vm.ocProviders + vm.ocV2Providers).distinct()
@@ -272,8 +286,8 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                         label = { Text("Ключ") }, modifier = Modifier.fillMaxWidth(),
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     )
-                    Button(onClick = { keyMsg = vm.ocAuthSet(provider, key); key = "" }, enabled = key.isNotBlank()) { Text("Сохранить ключ") }
-                    keyMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Button(onClick = { keyMsg = null; vm.ocAuthSet(provider, key); key = "" }, enabled = key.isNotBlank()) { Text("Сохранить ключ") }
+                    (keyMsg ?: vm.ocAuthMsg)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
