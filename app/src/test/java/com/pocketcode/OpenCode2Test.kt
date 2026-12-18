@@ -132,6 +132,16 @@ class OpenCode2Test {
     }
 
     @Test
+    fun tryLoopGuardStopsAfterNoChangeOrTotalLimit() {
+        assertTrue(OpenCode2.tryLoopStop(3, 3, 3, 20))
+        assertTrue(!OpenCode2.tryLoopStop(2, 2, 3, 20))
+        assertTrue(OpenCode2.tryLoopStop(0, 20, 3, 20))
+        assertTrue(!OpenCode2.tryLoopStop(9, 9, 0, 0))
+        assertTrue(OpenCode2.tryLoopStop(5, 5, 0, 5))
+        assertTrue(!OpenCode2.tryLoopStop(1, 4, 3, 20))
+    }
+
+    @Test
     fun limitHelpExplainsAccountDoesNotResetFreeLimit() {
         val s = com.pocketcode.ui.OcErrLog.limitHelp()
         assertTrue(s.contains("\u0432\u0445\u043e\u0434") && s.contains("\u043d\u0435 \u0441\u0431\u0440\u0430\u0441\u044b\u0432\u0430"))

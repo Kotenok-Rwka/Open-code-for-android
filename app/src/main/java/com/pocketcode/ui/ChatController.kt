@@ -3884,7 +3884,7 @@ class ChatController(
     var backupPassword by mutableStateOf("")
 
     private val backupPrefKeys = listOf(
-        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin",
+        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocTryMaxIdle", "ocTryMaxTotal", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin",
         "hostMode", "rootDelay", "rpmLimit", "ratePeriod", "learnDone", "savedModels", "fallbackChain", "profileRates", "sf_undo", "ocBudget", "ocListLim", "ocShowLim", "ocFresh", "ocExtMode", "ocModel", "ocCards", "themeMode", "palette", "amoled", "uiStyle", "reduceMotion", "templates", "stars", "ocPins", "ocTitles", "bigInput",
     )
 
@@ -5642,6 +5642,25 @@ class ChatController(
     private var ocRetryPrompt: String? = null
     private val permRegex = Regex("""permission requested: (\w+) \(([^)]+)\); auto-rejecting""")
 
+    /** Отпечаток файлов проекта: меняется, если модель изменила, создала или удалила файл. */
+    private suspend fun ocWorkspaceStamp(): String = withContext(Dispatchers.IO) {
+        val root = workspace.root
+        val skip = setOf(".git", "node_modules", ".gradle", "build", ".venv", "venv", "__pycache__", ".cache")
+        val sb = StringBuilder()
+        runCatching {
+            val it = root.walkTopDown().onEnter { d -> d == root || d.name !in skip }.iterator()
+            var n = 0
+            while (it.hasNext() && n < 15_000) {
+                val f = it.next()
+                if (!f.isFile || java.nio.file.Files.isSymbolicLink(f.toPath())) continue
+                val rel = runCatching { f.relativeTo(root).path }.getOrNull() ?: continue
+                sb.append(rel).append('|').append(f.length()).append('|').append(f.lastModified()).append('\n')
+                n++
+            }
+        }
+        java.security.MessageDigest.getInstance("SHA-1").digest(sb.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
     private fun oc2Keys(): String = if (oc2) oc2KeyEnv() else ""
 
     private fun ocPermEnv(): String {
@@ -5683,12 +5702,26 @@ class ChatController(
     fun setOcTryAllValue(v: Boolean) {
         ocTryAll = v
         settingsStore.rawPut("ocTryAll", if (v) "1" else "0")
-        if (!v) { ocTryActive = false; ocTryQueue.clear(); ocTryErrors.clear() }
+        if (!v) {
+            ocTryActive = false; ocTryQueue.clear(); ocTryErrors.clear()
+            ocTryKeepTotal = 0; ocTryKeepIdle = 0; ocTryKeepNext = false
+        }
     }
     private var ocTryActive = false
     private val ocTryQueue = mutableListOf<String>()
     private val ocTryErrors = mutableListOf<String>()
     private var ocTryTotal = 1
+    /** Страховка от бесконечного цикла: сколько автопродолжений подряд без изменений в файлах допускать (0 — без ограничения). */
+    var ocTryMaxIdle by mutableIntStateOf(settingsStore.rawGet("ocTryMaxIdle")?.toIntOrNull() ?: 3)
+        private set
+    fun setOcTryMaxIdleValue(v: Int) { ocTryMaxIdle = v; settingsStore.rawPut("ocTryMaxIdle", v.toString()) }
+    /** Максимум автопродолжений подряд за одну задачу (0 — без ограничения). */
+    var ocTryMaxTotal by mutableIntStateOf(settingsStore.rawGet("ocTryMaxTotal")?.toIntOrNull() ?: 20)
+        private set
+    fun setOcTryMaxTotalValue(v: Int) { ocTryMaxTotal = v; settingsStore.rawPut("ocTryMaxTotal", v.toString()) }
+    private var ocTryKeepTotal = 0
+    private var ocTryKeepIdle = 0
+    private var ocTryKeepNext = false
 
     /** Пауза перед повтором при 429 (слишком частые запросы), минуты. */
     var ocRateRetryMin by mutableIntStateOf(settingsStore.rawGet("ocRateRetryMin")?.toIntOrNull() ?: 15)
@@ -6375,6 +6408,7 @@ class ChatController(
             ocAddLong("ocRuns", System.currentTimeMillis(), 300); accBump(false)
             ocTryErrors.clear(); ocTryQueue.clear(); ocTryTotal = 1
             ocTryActive = ocTryAll
+            ocTryKeepTotal = 0; ocTryKeepIdle = 0; ocTryKeepNext = false
         }
         val reply = UiItem.Assistant("⏳ OpenCode запускается и думает… (в Linux на телефоне первый ответ может идти минуту)", System.currentTimeMillis())
         items += reply
@@ -6410,13 +6444,18 @@ class ChatController(
         ocEventSession = null; ocEventError = null
         job = scope.launch {
             var proc: Process? = null
+            var keepRun = false
+            var runStamp: String? = null
             try {
+                keepRun = ocTryKeepNext
+                ocTryKeepNext = false
                 if (!isRetry && ocTryAll) {
                     val all = if (ocModelList.isEmpty()) runCatching { fetchOcModels() }.getOrDefault(emptyList()) else ocModelList
                     val order = OpenCode2.modelOrder(ocModel, ocFallbackModel, all)
                     ocTryQueue.clear(); ocTryQueue.addAll(order.drop(1)); ocTryTotal = order.size
                 }
                 if (!isRetry) runCatching { snapshots.create(currentProject, workspace.root, prompt) }
+                if (ocTryActive) runStamp = ocWorkspaceStamp()
                 if (oc2) runCatching { withContext(Dispatchers.IO) { writeOc2Config() } }
                 // Зависшие процессы opencode от прошлых запусков держат блокировку базы и новые запуски молчат: убираем их (если не идёт другая вкладка)
                 if ((app as? com.pocketcode.PocketCodeApp)?.tabs?.any { it !== this@ChatController && it.running } != true) {
@@ -6679,11 +6718,25 @@ class ChatController(
                         items += UiItem.Notice("Сработала модель «${OpenCode2.modelLabel(ocModel)}» (до неё не сработало моделей: ${ocTryErrors.size}).")
                         ocTryErrors.clear()
                     }
+                    // Страховка от бесконечного цикла: считаем автопродолжения подряд и проверяем, менялись ли файлы
+                    val endStamp = ocWorkspaceStamp()
+                    val changed = endStamp != runStamp
+                    if (keepRun) {
+                        ocTryKeepTotal++
+                        ocTryKeepIdle = if (changed) 0 else ocTryKeepIdle + 1
+                    } else {
+                        ocTryKeepTotal = 0; ocTryKeepIdle = 0
+                    }
+                    val loopStop = keepRun && OpenCode2.tryLoopStop(ocTryKeepIdle, ocTryKeepTotal, ocTryMaxIdle, ocTryMaxTotal)
                     // Режим «до конца»: даже если модель сказала «готово», продолжаем задачу, пока не попросит пользователя (карточка вопросов)
-                    if (!ocFreshEach && !ocCompact && !hadQuestions && !retryScheduled && !overDailyLimit() && (ocDailyBudget <= 0 || ocRunsToday() < ocDailyBudget)) {
+                    if (loopStop) {
+                        ocTryActive = false; ocTryQueue.clear(); ocTryErrors.clear()
+                        items += UiItem.Notice("🛑 Режим «До конца» остановлен и спрашивает тебя: модель уже ${ocTryKeepTotal} раз(а) подряд продолжила работу, но файлы в проекте не изменились — похоже на зацикливание. Продолжить? Напиши «продолжай», уточни задачу или измени настройки страховки в «Настройки OpenCode».")
+                    } else if (!ocFreshEach && !ocCompact && !hadQuestions && !retryScheduled && !overDailyLimit() && (ocDailyBudget <= 0 || ocRunsToday() < ocDailyBudget)) {
                         retryScheduled = true
                         ocRetryDelay = 1_500L
                         ocRetryPrompt = OC_KEEP_GOING
+                        ocTryKeepNext = true
                     }
                 }
                 if (!success && ocAutoSwitch && limited && (freeLimit || ocRetries >= 4)) {
@@ -6744,6 +6797,7 @@ class ChatController(
                     scheduleOnReset(text, limited)
                     val allTried = if (ocTryErrors.isNotEmpty()) "Перебрал все доступные модели (${ocTryErrors.size}), ни одна не сработала:\n" + ocTryErrors.joinToString("\n") { "• " + it } + "\n\n" else ""
                     ocTryActive = false; ocTryErrors.clear(); ocTryQueue.clear()
+                    ocTryKeepTotal = 0; ocTryKeepIdle = 0; ocTryKeepNext = false
                     if (ocCtxTokens > 200_000 && text.contains("ECONNRESET")) items += UiItem.Notice("Беседа слишком большая (≈ ${ocCtxTokens / 1000} тыс. токенов): запрос не проходит по сети. Сбрось сессию с сохранением последних сообщений (⋮ → сброс), повторы тут не помогут.")
                         items += UiItem.Error(
                         allTried + (stopped?.let { "OpenCode остановлен, сервер модели ответил: ${it.text}" }
@@ -7099,6 +7153,7 @@ class ChatController(
         editsAllowedThisRun = false
         ocCompact = false
         ocTryActive = false; ocTryQueue.clear(); ocTryErrors.clear()
+        ocTryKeepTotal = 0; ocTryKeepIdle = 0; ocTryKeepNext = false
         offerPendingUpdate()
         streamingIndex = null
         approval?.result?.complete(false)

@@ -291,6 +291,10 @@ echo "код установки: 0"
     /** Короткая подпись модели для сообщений. */
     fun modelLabel(model: String): String = model.trim().ifEmpty { "по умолчанию" }
 
+    /** Пора остановить режим «До конца» и спросить пользователя: слишком много автопродолжений без изменений или всего. */
+    fun tryLoopStop(noChange: Int, total: Int, maxNoChange: Int, maxTotal: Int): Boolean =
+        (maxNoChange > 0 && noChange >= maxNoChange) || (maxTotal > 0 && total >= maxTotal)
+
     /** Предупреждение: вход есть, но модель бесплатная (или не выбрана) — её лимит от входа не меняется. */
     fun freeModelWarning(providers: List<String>, model: String): String? {
         if (providers.none { it == "opencode" || it == "opencode-go" }) return null

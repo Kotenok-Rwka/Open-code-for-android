@@ -251,8 +251,24 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                         AppSwitch(checked = vm.ocTryAll, onCheckedChange = { vm.setOcTryAllValue(it) })
                     }
                     Text(
-                        "Включено: дал задачу — приложение работает, пока не нажмёшь «Стоп». Если модель ответила ошибкой (лимит, 429, вход, сеть), оно само переключается на следующую модель и повторяет задачу. Если модель написала «готово», оно всё равно продолжает: просит проверить и доделать. Остановится, только когда ошибка будет у всех моделей или когда модель задаст вопрос карточкой.",
+                        "Включено: дал задачу — приложение работает, пока не нажмёшь «Стоп». Если модель ответила ошибкой (лимит, 429, вход, сеть), оно само переключается на следующую модель и повторяет задачу. Если модель написала «готово», оно всё равно продолжает: просит проверить и доделать. Остановится, когда ошибка будет у всех моделей, когда модель задаст вопрос карточкой или когда сработает страховка от бесконечного цикла.",
                         style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text("Страховка от бесконечного цикла: остановиться и спросить тебя, если столько автопродолжений подряд прошло без изменений в файлах:", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(2 to "2", 3 to "3", 5 to "5", 0 to "выкл").forEach { (v, l) ->
+                            androidx.compose.material3.FilterChip(selected = vm.ocTryMaxIdle == v, onClick = { vm.setOcTryMaxIdleValue(v) }, label = { Text(l) })
+                        }
+                    }
+                    Text("Максимум автопродолжений подряд за одну задачу:", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(10 to "10", 20 to "20", 50 to "50", 0 to "выкл").forEach { (v, l) ->
+                            androidx.compose.material3.FilterChip(selected = vm.ocTryMaxTotal == v, onClick = { vm.setOcTryMaxTotalValue(v) }, label = { Text(l) })
+                        }
+                    }
+                    Text(
+                        "Приложение сравнивает файлы проекта до и после каждого автопродолжения. Если модель несколько раз подряд отвечает «готово», а файлы не меняются, оно остановится и спросит, продолжать ли: так оно не зациклится и не потратит лимит впустую. Если файлы меняются, работа идёт дальше. Значение «выкл» отключает соответственную проверку.",
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
