@@ -3884,7 +3884,7 @@ class ChatController(
     var backupPassword by mutableStateOf("")
 
     private val backupPrefKeys = listOf(
-        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocTryMaxIdle", "ocTryMaxTotal", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin",
+        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocTryMaxIdle", "ocTryMaxTotal", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin", "ocSearch", "ocAgent", "ocVariant", "ocMcp", "ocPlugins", "ocCommands", "ocExtraJson",
         "hostMode", "rootDelay", "rpmLimit", "ratePeriod", "learnDone", "savedModels", "fallbackChain", "profileRates", "sf_undo", "ocBudget", "ocListLim", "ocShowLim", "ocFresh", "ocExtMode", "ocModel", "ocCards", "themeMode", "palette", "amoled", "uiStyle", "reduceMotion", "templates", "stars", "ocPins", "ocTitles", "bigInput",
     )
 
@@ -5605,11 +5605,97 @@ class ChatController(
         private set
     fun setOcSearchValue(v: String) { ocSearch = v; settingsStore.rawPut("ocSearch", v) }
 
+    // --- дополнительные возможности OpenCode 2 (агент, вариант модели, MCP, плагины, команды, доп. JSON) ---
+    /** Агент для `opencode run --agent`: пусто — по умолчанию, build, plan или свой агент из конфига. */
+    var ocAgent by mutableStateOf(settingsStore.rawGet("ocAgent").orEmpty())
+        private set
+    fun setOcAgentValue(v: String) { ocAgent = v.trim().replace(Regex("[^A-Za-z0-9._-]"), ""); settingsStore.rawPut("ocAgent", ocAgent) }
+    /** Вариант модели: добавляется к модели как «провайдер/модель#вариант» (например, high). */
+    var ocVariant by mutableStateOf(settingsStore.rawGet("ocVariant").orEmpty())
+        private set
+    fun setOcVariantValue(v: String) { ocVariant = v.trim().replace(Regex("[^A-Za-z0-9._-]"), ""); settingsStore.rawPut("ocVariant", ocVariant) }
+    var ocMcpList by mutableStateOf(OpenCode2.parseMcp(settingsStore.rawGet("ocMcp").orEmpty()))
+        private set
+    private fun saveOcMcp() { settingsStore.rawPut("ocMcp", ocMcpList.joinToString("¦") { it.name + "|" + it.kind + "|" + it.target }) }
+    fun ocMcpAdd(name: String, kind: String, target: String): String {
+        val k = if (kind == "remote") "remote" else "local"
+        OpenCode2.mcpError(name, k, target)?.let { return it }
+        val m = OpenCode2.Mcp(name.trim(), k, target.trim())
+        ocMcpList = ocMcpList.filter { it.name != m.name } + m
+        saveOcMcp()
+        return "MCP-сервер «${m.name}» сохранён: он попадёт в конфиг OpenCode при следующем запросе."
+    }
+    fun ocMcpRemove(name: String) { ocMcpList = ocMcpList.filter { it.name != name }; saveOcMcp() }
+    var ocPlugins by mutableStateOf(settingsStore.rawGet("ocPlugins").orEmpty().split('\n').map { it.trim() }.filter { it.isNotEmpty() })
+        private set
+    fun ocPluginAdd(v: String): String {
+        val p = v.trim().replace("\n", "")
+        if (p.isEmpty()) return "Напиши имя плагина (например, opencode-acme-plugin)."
+        if (p.contains('¦')) return "Нельзя символ ¦."
+        if (p !in ocPlugins) { ocPlugins = ocPlugins + p; settingsStore.rawPut("ocPlugins", ocPlugins.joinToString("\n")) }
+        return "Плагин «$p» добавлен."
+    }
+    fun ocPluginRemove(v: String) { ocPlugins = ocPlugins - v; settingsStore.rawPut("ocPlugins", ocPlugins.joinToString("\n")) }
+    var ocCommands by mutableStateOf(runCatching {
+        (Json.parseToJsonElement(settingsStore.rawGet("ocCommands") ?: "[]") as JsonArray).mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val n = (o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+            OpenCode2.Cmd(n, (o["description"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty(), (o["template"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty())
+        }
+    }.getOrDefault(emptyList()))
+        private set
+    private fun saveOcCommands() {
+        val arr = JsonArray(ocCommands.map { c ->
+            kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive(c.name))
+                put("description", kotlinx.serialization.json.JsonPrimitive(c.description))
+                put("template", kotlinx.serialization.json.JsonPrimitive(c.template))
+            }
+        })
+        settingsStore.rawPut("ocCommands", arr.toString())
+    }
+    fun ocCommandAdd(name: String, desc: String, template: String): String {
+        val n = name.trim().lowercase().replace(Regex("[^a-z0-9._-]"), "")
+        if (n.isEmpty()) return "Имя команды: латиница, цифры, дефис."
+        if (template.isBlank()) return "Напиши текст команды: что модель должна сделать."
+        ocCommands = ocCommands.filter { it.name != n } + OpenCode2.Cmd(n, desc.trim().take(120), template.trim())
+        saveOcCommands()
+        return "Команда «/$n» сохранена."
+    }
+    fun ocCommandRemove(name: String) { ocCommands = ocCommands.filter { it.name != name }; saveOcCommands() }
+    /** Доп. настройки OpenCode 2 своим JSON: agents, skills, commands, compaction и другое из документации. */
+    var ocExtraJson by mutableStateOf(settingsStore.rawGet("ocExtraJson").orEmpty())
+        private set
+    var ocExtraMsg by mutableStateOf<String?>(null)
+    fun ocExtraSave(v: String): String {
+        OpenCode2.extraJsonError(v)?.let { ocExtraMsg = it; return it }
+        ocExtraJson = v
+        settingsStore.rawPut("ocExtraJson", v.trim())
+        if (linuxActive) scope.launch { runCatching { withContext(Dispatchers.IO) { writeOc2Config() } } }
+        val ok = if (v.isBlank()) "Доп. настройки очищены." else "Доп. настройки сохранены: они попадут в конфиг OpenCode при следующем запросе."
+        ocExtraMsg = ok
+        return ok
+    }
+    /** Вывод `opencode stats`: расход токенов и стоимость по моделям. */
+    var ocOpenCodeStats by mutableStateOf("")
+        private set
+    var ocOpenCodeStatsBusy by mutableStateOf(false)
+        private set
+    fun loadOcStats() {
+        if (ocOpenCodeStatsBusy || !linuxActive) return
+        ocOpenCodeStatsBusy = true
+        scope.launch {
+            val raw = runCatching { runFull(proxyEnv() + oc2Keys() + (if (oc2) "opencode stats --standalone" else "opencode stats"), 60) }.getOrDefault("")
+            ocOpenCodeStats = raw.trim().ifEmpty { "Статистика пока пустая или OpenCode не ответил." }.take(4000)
+            ocOpenCodeStatsBusy = false
+        }
+    }
+
     private fun writeOc2Config() {
         val dir = File(linuxEnv.rootfs, OpenCode2.CONFIG_DIR.removePrefix("/"))
         dir.mkdirs()
         val f = File(dir, "opencode.json")
-        val cfg = OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject, ocSearch)
+        val cfg = OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject, ocSearch, ocMcpList, ocPlugins, ocCommands, ocExtraJson)
         // Пишем только при изменении: иначе OpenCode каждый раз считает настройки новыми
         if (runCatching { f.readText() }.getOrNull() != cfg) f.writeText(cfg)
         val ins = File(dir, "pocketcode.md")
@@ -6423,7 +6509,8 @@ class ChatController(
         Notifier.clearAlert(app, tabNo)
         val sentPrompt = ocCarry?.let { it + "\n---\n" + prompt }?.also { ocCarry = null } ?: prompt
         val q = "'" + sentPrompt.replace("'", "'\\''") + "'"
-        val model = ocModel.trim().takeIf { it.isNotEmpty() }?.let { " -m '" + it.replace("'", "") + "'" } ?: ""
+        val modelName = OpenCode2.modelWithVariant(ocModel.trim(), ocVariant)
+        val model = modelName.takeIf { it.isNotEmpty() }?.let { " -m '" + it.replace("'", "") + "'" } ?: ""
         // /tmp разрешён всегда (временные файлы), остальное вне проекта OpenCode по-прежнему отклоняет
         val perm = ocPermEnv()
         val resume = when {
@@ -6434,7 +6521,7 @@ class ChatController(
         val cards = ocCards
         if (!isRetry) { refreshOcProviders(); OpenCode2.freeModelWarning((ocProviders + ocV2Providers).distinct(), ocModel.trim())?.let { items.add(items.lastIndex, UiItem.Notice(it)) } }
         val replyAt = items.indexOfFirst { it === reply }
-        val run = if (oc2) "opencode run --standalone --print-logs --thinking" else "opencode run --print-logs --log-level ERROR"
+        val run = if (oc2) "opencode run --standalone --print-logs --thinking" + OpenCode2.agentArgs(ocAgent) else "opencode run --print-logs --log-level ERROR"
         val cmd = proxyEnv() + oc2Keys() + (if (oc2) "" else perm) + run + (if (cards) " --format json" else "") + resume + model + " " + q
         val idx = replyAt
         val myRun = ++runId

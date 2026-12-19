@@ -149,6 +149,53 @@ class OpenCode2Test {
     }
 
     @Test
+    fun extraFeaturesGoToConfig() {
+        val mcp = listOf(
+            OpenCode2.Mcp("ctx", "remote", "https://mcp.example/mcp"),
+            OpenCode2.Mcp("loc", "local", "npx -y \"my server\" --x"),
+        )
+        val cmds = listOf(OpenCode2.Cmd("review", "Проверить", "Проверь код"))
+        val extra = "{\"agents\":{\"reviewer\":{\"description\":\"x\"}},\"permissions\":[{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"allow\"}]}"
+        val cfg = OpenCode2.config(false, emptyList(), null, "tinyfish", mcp, listOf("p1", "p1"), cmds, extra)
+        val o = Json.parseToJsonElement(cfg) as kotlinx.serialization.json.JsonObject
+        assertNotNull(o["agents"])
+        // права из доп. JSON не перезаписывают правила PocketCode
+        assertTrue(cfg.contains("\"resource\":\"*\",\"effect\":\"ask\"") && !cfg.contains("\"action\":\"edit\""))
+        val servers = (o["mcp"] as kotlinx.serialization.json.JsonObject)["servers"] as kotlinx.serialization.json.JsonObject
+        val ctx = servers["ctx"] as kotlinx.serialization.json.JsonObject
+        assertEquals("remote", (ctx["type"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("https://mcp.example/mcp", (ctx["url"] as kotlinx.serialization.json.JsonPrimitive).content)
+        val loc = servers["loc"] as kotlinx.serialization.json.JsonObject
+        assertEquals(listOf("npx", "-y", "my server", "--x"), (loc["command"] as kotlinx.serialization.json.JsonArray).map { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        assertEquals(1, (o["plugins"] as kotlinx.serialization.json.JsonArray).size)
+        val cmd = (o["commands"] as kotlinx.serialization.json.JsonObject)["review"] as kotlinx.serialization.json.JsonObject
+        assertEquals("Проверь код", (cmd["template"] as kotlinx.serialization.json.JsonPrimitive).content)
+        // плохой JSON просто пропускается, конфиг остаётся верным
+        Json.parseToJsonElement(OpenCode2.config(true, emptyList(), null, "tinyfish", emptyList(), emptyList(), emptyList(), "{bad"))
+        assertNull(OpenCode2.extraJsonError(""))
+        assertNull(OpenCode2.extraJsonError("{\"a\":1}"))
+        assertNotNull(OpenCode2.extraJsonError("{bad"))
+        assertNotNull(OpenCode2.extraJsonError("[1,2]"))
+    }
+
+    @Test
+    fun agentVariantAndMcpHelpers() {
+        assertEquals("openai/gpt#high", OpenCode2.modelWithVariant("openai/gpt", "high"))
+        assertEquals("openai/gpt#low", OpenCode2.modelWithVariant("openai/gpt#low", "high"))
+        assertEquals("openai/gpt", OpenCode2.modelWithVariant("openai/gpt", ""))
+        assertEquals("", OpenCode2.modelWithVariant("", "high"))
+        assertEquals("", OpenCode2.agentArgs(""))
+        assertEquals(" --agent 'plan'", OpenCode2.agentArgs("plan"))
+        assertEquals("", OpenCode2.agentArgs("bad name; rm"))
+        assertEquals(listOf("a", "b c"), OpenCode2.splitArgs("a 'b c'"))
+        assertEquals(listOf(OpenCode2.Mcp("s", "remote", "https://x")), OpenCode2.parseMcp("s|remote|https://x"))
+        assertNull(OpenCode2.mcpError("ctx", "remote", "https://mcp.example/mcp"))
+        assertNotNull(OpenCode2.mcpError("имя", "local", "npx x"))
+        assertNotNull(OpenCode2.mcpError("ctx", "remote", "ftp://x"))
+        assertNotNull(OpenCode2.mcpError("ctx", "local", ""))
+    }
+
+    @Test
     fun installScriptHasValidSyntax() {
         val s = OpenCode2.installCommand()
         assertTrue(!s.contains("§") && !s.contains("@DIR@") && !s.contains("@ENV@"))

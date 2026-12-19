@@ -1,8 +1,14 @@
 package com.pocketcode.ui
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * OpenCode 2 (основная версия, 1.x остаётся запасной). Ставится в свою папку и держит свои настройки, вход и беседы
@@ -135,24 +141,130 @@ object OpenCode2 {
         if (key.isEmpty()) "" else "export ${envName(id)}='${key.replace("'", "")}'; "
     }
 
+    /** MCP-сервер из настроек: local (команда запуска) или remote (адрес). */
+    data class Mcp(val name: String, val kind: String, val target: String)
+    /** Своя команда OpenCode (слэш-команда): имя, описание, текст-шаблон. */
+    data class Cmd(val name: String, val description: String, val template: String)
+
+    /** Проверка MCP-сервера: null — всё верно, иначе текст ошибки. */
+    fun mcpError(name: String, kind: String, target: String): String? {
+        val n = name.trim()
+        if (n.isEmpty() || !Regex("[A-Za-z0-9._-]+").matches(n)) return "Имя: латиница, цифры, точка, дефис."
+        val t = target.trim()
+        if (t.isEmpty()) return if (kind == "remote") "Укажи адрес сервера (https://…)." else "Укажи команду запуска."
+        if (t.contains('\n') || t.contains('|') || t.contains('¦')) return "Нельзя перевод строки и символы | и ¦."
+        if (kind == "remote" && !t.startsWith("http://") && !t.startsWith("https://")) return "Адрес должен начинаться с http:// или https://."
+        return null
+    }
+
+    /** Разбор команды запуска MCP на аргументы: кавычки сохраняют пробелы внутри. */
+    fun splitArgs(s: String): List<String> {
+        val out = mutableListOf<String>(); val cur = StringBuilder(); var q: Char? = null; var has = false
+        for (c in s) {
+            when {
+                q != null -> if (c == q) q = null else cur.append(c)
+                c == '\'' || c == '"' -> { q = c; has = true }
+                c.isWhitespace() -> if (cur.isNotEmpty() || has) { out += cur.toString(); cur.clear(); has = false }
+                else -> cur.append(c)
+            }
+        }
+        if (cur.isNotEmpty() || has) out += cur.toString()
+        return out
+    }
+
+    /** Список MCP-серверов из сохранённой строки «имя|тип|команда или адрес» через ¦. */
+    fun parseMcp(raw: String): List<Mcp> = raw.split('¦').mapNotNull { line ->
+        val p = line.split('|', limit = 3)
+        if (p.size < 3 || p[0].isBlank() || p[1].isBlank() || p[2].isBlank()) null else Mcp(p[0].trim(), p[1].trim(), p[2].trim())
+    }
+
+    /** Проверка доп. настроек JSON OpenCode: null — всё верно (или пусто), иначе текст ошибки. */
+    fun extraJsonError(text: String): String? {
+        val t = text.trim()
+        if (t.isEmpty()) return null
+        val el = runCatching { Json.parseToJsonElement(t) }.getOrNull() ?: return "Это не JSON: проверь скобки, кавычки и запятые."
+        if (el !is JsonObject) return "Нужен объект JSON: начни с { и закончи }."
+        return null
+    }
+
+    /** Модель с вариантом: «провайдер/модель#вариант» (если вариант ещё не указан). */
+    fun modelWithVariant(model: String, variant: String): String {
+        val m = model.trim()
+        val v = variant.trim().replace("#", "").replace(" ", "")
+        if (m.isEmpty() || v.isEmpty() || m.contains('#')) return m
+        return "$m#$v"
+    }
+
+    /** Флаг выбора агента для `opencode run`: build, plan или свой агент из конфига. */
+    fun agentArgs(agent: String): String {
+        val a = agent.trim()
+        if (a.isEmpty() || !Regex("[A-Za-z0-9._-]+").matches(a)) return ""
+        return " --agent '$a'"
+    }
+
     /**
      * Конфиг с правами: чтение .env разрешено, вне проекта — всё (allowAll) или только /tmp и [granted].
      * Поиск переключён на [websearch] (по умолчанию бесплатный TinyFish): встроенный платный поиск OpenCode
      * при нулевом балансе отвечает HTTP 402, а бесплатный Exa на мобильной сети отвечает HTTP 403.
-     * Подключаются и правила из [instructions].
+     * Подключаются правила из [instructions], MCP-серверы [mcp], плагины [plugins], команды [commands]
+     * и доп. настройки из [extraJson] (agents, skills, compaction и т.п.): поля, которые ведёт приложение
+     * (permissions, websearch, instructions), из доп. JSON не перезаписываются.
      */
-    fun config(allowAll: Boolean, granted: List<String>, custom: JsonObject? = null, websearch: String = SEARCH_PROVIDER): String {
-        fun rule(action: String, resource: String, effect: String) =
-            "{\"action\":\"$action\",\"resource\":\"" + resource.replace("\\", "").replace("\"", "") + "\",\"effect\":\"$effect\"}"
-        val rules = mutableListOf(rule("read", "*.env", "allow"), rule("read", "*.env.*", "allow"))
-        rules += rule("external_directory", "*", if (allowAll) "allow" else "ask")
-        if (!allowAll) (listOf("/tmp", "/tmp/*") + granted.flatMap { it.split(", ") }).distinct().forEach { rules += rule("external_directory", it, "allow") }
+    fun config(
+        allowAll: Boolean, granted: List<String>, custom: JsonObject? = null, websearch: String = SEARCH_PROVIDER,
+        mcp: List<Mcp> = emptyList(), plugins: List<String> = emptyList(),
+        commands: List<Cmd> = emptyList(), extraJson: String = "",
+    ): String {
+        fun rule(action: String, resource: String, effect: String) = buildJsonObject {
+            put("action", action)
+            put("resource", resource.replace("\\", "").replace("\"", ""))
+            put("effect", effect)
+        }
+        val rules = buildJsonArray {
+            add(rule("read", "*.env", "allow")); add(rule("read", "*.env.*", "allow"))
+            add(rule("external_directory", "*", if (allowAll) "allow" else "ask"))
+            if (!allowAll) (listOf("/tmp", "/tmp/*") + granted.flatMap { it.split(", ") }).distinct().forEach { add(rule("external_directory", it, "allow")) }
+        }
         val own = providers(custom)
         val search = websearch.trim().lowercase().takeIf { it in SEARCH_PROVIDERS } ?: SEARCH_PROVIDER
-        return "{\"\$schema\":\"https://opencode.ai/config.json\",\"permissions\":[" + rules.joinToString(",") + "]" +
-            ",\"websearch\":{\"provider\":\"$search\"}" +
-            ",\"instructions\":[\"$INSTRUCTIONS_FILE\"]" +
-            (if (own.isEmpty()) "" else ",\"providers\":$own") + "}"
+        val base = linkedMapOf<String, JsonElement>(
+            "\$schema" to JsonPrimitive("https://opencode.ai/config.json"),
+            "permissions" to rules,
+            "websearch" to buildJsonObject { put("provider", search) },
+            "instructions" to buildJsonArray { add(JsonPrimitive(INSTRUCTIONS_FILE)) },
+        )
+        val extra = if (extraJsonError(extraJson) == null) (runCatching { Json.parseToJsonElement(extraJson.trim()) as? JsonObject }.getOrNull()) else null
+        val managed = setOf("\$schema", "permissions", "websearch", "instructions")
+        extra?.forEach { (k, v) -> if (k !in managed) base[k] = v }
+        val extraProviders = base["providers"] as? JsonObject
+        val prov = when {
+            own.isEmpty() -> extraProviders ?: JsonObject(emptyMap())
+            extraProviders == null -> own
+            else -> JsonObject(extraProviders + own)
+        }
+        if (prov.isNotEmpty()) base["providers"] = prov
+        if (mcp.isNotEmpty()) {
+            val old = base["mcp"] as? JsonObject
+            val oldServers = old?.get("servers") as? JsonObject ?: JsonObject(emptyMap())
+            val servers = LinkedHashMap<String, JsonElement>(oldServers)
+            for (m in mcp) {
+                servers[m.name] = if (m.kind == "remote") buildJsonObject { put("type", "remote"); put("url", m.target) }
+                else buildJsonObject { put("type", "local"); put("command", buildJsonArray { splitArgs(m.target).forEach { add(JsonPrimitive(it)) } }) }
+            }
+            base["mcp"] = JsonObject((old ?: JsonObject(emptyMap())) + mapOf("servers" to JsonObject(servers)))
+        }
+        if (plugins.isNotEmpty()) {
+            val arr = (base["plugins"] as? JsonArray ?: JsonArray(emptyList())).toMutableList()
+            plugins.map { it.trim() }.filter { it.isNotEmpty() }.forEach { p -> if (arr.none { it == JsonPrimitive(p) }) arr += JsonPrimitive(p) }
+            base["plugins"] = JsonArray(arr)
+        }
+        if (commands.isNotEmpty()) {
+            val old = base["commands"] as? JsonObject ?: JsonObject(emptyMap())
+            val m = LinkedHashMap<String, JsonElement>(old)
+            for (c in commands) m[c.name] = buildJsonObject { put("description", c.description); put("template", c.template) }
+            base["commands"] = JsonObject(m)
+        }
+        return JsonObject(base).toString()
     }
 
     /**

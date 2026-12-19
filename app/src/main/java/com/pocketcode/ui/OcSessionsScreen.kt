@@ -47,6 +47,20 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
     var renameFor by remember { mutableStateOf<ChatController.OcSession?>(null) }
     var renameText by remember { mutableStateOf("") }
     var showLog by remember { mutableStateOf(false) }
+    var ag by remember { mutableStateOf(vm.ocAgent) }
+    var variant by remember { mutableStateOf(vm.ocVariant) }
+    var mcpName by remember { mutableStateOf("") }
+    var mcpKind by remember { mutableStateOf("local") }
+    var mcpTarget by remember { mutableStateOf("") }
+    var mcpMsg by remember { mutableStateOf<String?>(null) }
+    var pluginIn by remember { mutableStateOf("") }
+    var pluginMsg by remember { mutableStateOf<String?>(null) }
+    var cmdName by remember { mutableStateOf("") }
+    var cmdDesc by remember { mutableStateOf("") }
+    var cmdTmpl by remember { mutableStateOf("") }
+    var cmdMsg by remember { mutableStateOf<String?>(null) }
+    var extraText by remember { mutableStateOf(vm.ocExtraJson) }
+    var extraMsg by remember { mutableStateOf<String?>(null) }
     val uiScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(Unit) { if (!settings) vm.refreshOcSessions(); vm.refreshOcAccounts(); vm.refreshOcCustom(); vm.refreshOc2Version(); vm.refreshOcV2Providers() }
     var exportFor by remember { mutableStateOf<ChatController.OcSession?>(null) }
@@ -270,6 +284,131 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                         "Приложение сравнивает файлы проекта до и после каждого автопродолжения. Если модель несколько раз подряд отвечает «готово», а файлы не меняются, оно остановится и спросит, продолжать ли: так оно не зациклится и не потратит лимит впустую. Если файлы меняются, работа идёт дальше. Значение «выкл» отключает соответственную проверку.",
                         style = MaterialTheme.typography.labelSmall,
                     )
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Агент и вариант модели (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Агент решает, что модели можно делать: build правит код и запускает команды, plan только читает и планирует. Свой агент добавь в «Доп. настройки JSON» (agents) и впиши его имя сюда. Вариант модели добавляется к ней как провайдер/модель#вариант (например, high) и задаётся в «Доп. настройки JSON» (providers). Выбор действует на следующие запросы в чате.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text("Агент:", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("" to "По умолчанию", "build" to "build", "plan" to "plan").forEach { (v, l) ->
+                            androidx.compose.material3.FilterChip(selected = vm.ocAgent == v, onClick = { vm.setOcAgentValue(v); ag = v }, label = { Text(l) })
+                        }
+                    }
+                    androidx.compose.material3.OutlinedTextField(
+                        value = ag, onValueChange = { ag = it; vm.setOcAgentValue(it) }, singleLine = true,
+                        label = { Text("Свой агент (имя из настроек, необязательно)") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = variant, onValueChange = { variant = it; vm.setOcVariantValue(it) }, singleLine = true,
+                        label = { Text("Вариант модели (например, high; пусто — без варианта)") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("MCP-серверы (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "MCP-сервер даёт OpenCode новые инструменты. Локальный запускается командой (например, npx -y пакет), удалённый работает по адресу https://… . Команда пишется как в терминале, кавычки сохраняют пробелы.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    vm.ocMcpList.forEach { m ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("✓ ${m.name} — " + (if (m.kind == "remote") "удалённый, " else "локальный, ") + m.target, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            TextButton(onClick = { vm.ocMcpRemove(m.name) }) { Text("Убрать") }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("local" to "Локальный (команда)", "remote" to "Удалённый (адрес)").forEach { (v, l) ->
+                            androidx.compose.material3.FilterChip(selected = mcpKind == v, onClick = { mcpKind = v }, label = { Text(l) })
+                        }
+                    }
+                    androidx.compose.material3.OutlinedTextField(
+                        value = mcpName, onValueChange = { mcpName = it }, singleLine = true,
+                        label = { Text("Имя сервера (латиницей, например context7)") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = mcpTarget, onValueChange = { mcpTarget = it }, singleLine = true,
+                        label = { Text(if (mcpKind == "remote") "Адрес сервера (https://…)" else "Команда запуска (например, npx -y пакет)") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(onClick = {
+                        val r = vm.ocMcpAdd(mcpName, mcpKind, mcpTarget)
+                        mcpMsg = r
+                        if (r.startsWith("MCP-сервер")) { mcpName = ""; mcpTarget = "" }
+                    }, enabled = mcpName.isNotBlank() && mcpTarget.isNotBlank()) { Text("Сохранить MCP-сервер") }
+                    mcpMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Плагины (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Плагин — пакет npm или путь, который OpenCode подключает при запуске (plugins в конфиге). Не подключай незнакомые плагины: они видят код и ключи проекта.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    vm.ocPlugins.forEach { p ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("✓ $p", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { vm.ocPluginRemove(p) }) { Text("Убрать") }
+                        }
+                    }
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pluginIn, onValueChange = { pluginIn = it }, singleLine = true,
+                        label = { Text("Имя плагина или путь (например, opencode-acme-plugin)") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(onClick = { pluginMsg = vm.ocPluginAdd(pluginIn); if (pluginMsg?.startsWith("Плагин") == true) pluginIn = "" }, enabled = pluginIn.isNotBlank()) { Text("Добавить плагин") }
+                    pluginMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Свои команды (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Своя слэш-команда OpenCode: имя (латиницей), короткое описание и текст, который получит модель. Например, имя review и текст «Проверь изменения в проекте и найди ошибки».",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    vm.ocCommands.forEach { c ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("✓ /${c.name}" + (if (c.description.isNotBlank()) " — ${c.description}" else ""), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            TextButton(onClick = { vm.ocCommandRemove(c.name) }) { Text("Убрать") }
+                        }
+                    }
+                    androidx.compose.material3.OutlinedTextField(value = cmdName, onValueChange = { cmdName = it }, singleLine = true, label = { Text("Имя команды (например, review)") }, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(value = cmdDesc, onValueChange = { cmdDesc = it }, singleLine = true, label = { Text("Описание (необязательно)") }, modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.OutlinedTextField(value = cmdTmpl, onValueChange = { cmdTmpl = it }, label = { Text("Текст команды для модели") }, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = {
+                        val r = vm.ocCommandAdd(cmdName, cmdDesc, cmdTmpl)
+                        cmdMsg = r
+                        if (r.startsWith("Команда")) { cmdName = ""; cmdDesc = ""; cmdTmpl = "" }
+                    }, enabled = cmdName.isNotBlank() && cmdTmpl.isNotBlank()) { Text("Сохранить команду") }
+                    cmdMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Доп. настройки OpenCode (JSON)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Любые другие настройки OpenCode 2 из его документации: agents, skills, compaction, attachments, watcher, shell и так далее. Это объект JSON, например {\"skills\":[\"./team-skills\"]}. Права, поиск и правила PocketCode остаются за приложением: их эти настройки не меняют.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = extraText, onValueChange = { extraText = it }, label = { Text("Настройки в виде { … }") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 3,
+                    )
+                    Button(onClick = { extraMsg = vm.ocExtraSave(extraText) }) { Text("Сохранить настройки") }
+                    extraMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Статистика OpenCode", style = MaterialTheme.typography.titleSmall)
+                    Text("Расход токенов и стоимость по моделям внутри OpenCode (команда opencode stats).", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { vm.loadOcStats() }, enabled = !vm.ocOpenCodeStatsBusy) { Text(if (vm.ocOpenCodeStatsBusy) "Считаю…" else "Показать статистику OpenCode") }
+                    if (vm.ocOpenCodeStats.isNotBlank()) Text(vm.ocOpenCodeStats, style = MaterialTheme.typography.labelSmall)
                 }
             }
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
