@@ -83,7 +83,7 @@ Q: your question
 - Second option
 - Other
 /QUESTIONS
-A short intro line before the block is fine. The app immediately opens a popup: the user taps an option or types their own answer, and that answer comes back as the user's next message. Asking once here is cheaper than doing the wrong thing and redoing it.
+A short intro line before the block is fine. The app immediately opens a popup: the user can tick one or more options and/or type their own answer, and that answer comes back as the user's next message. Asking once here is cheaper than doing the wrong thing and redoing it.
 """
 
 /** Ответ «без ответа»: помечает пропущенный вопрос, чтобы он не ушёл модели как выбор варианта. */
@@ -98,3 +98,8 @@ fun questionAnswerText(answers: List<Pair<String, String>>): String {
         for ((q, a) in chosen) append("\n").append(q).append(" → ").append(a)
     }
 }
+
+/** Итоговый ответ из отмеченных вариантов и своего текста: вариантов можно выбрать сколько угодно. */
+fun questionChoiceText(chosen: List<String>, custom: String): String =
+    (chosen.map { it.trim() }.filter { it.isNotEmpty() } + listOfNotNull(custom.trim().takeIf { it.isNotEmpty() }))
+        .joinToString(", ")

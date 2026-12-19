@@ -6892,6 +6892,8 @@ class ChatController(
                             else "OpenCode сообщил об ошибке: " + (eventError ?: "неизвестная ошибка").take(400)) + resetNote(text) +
                             (if (freeLimit) OcErrLog.limitHelp() else "") +
                             (if (stopped?.kind == OcErrLog.Kind.AUTH) "\n\n💡 Модель не пускает без входа или ключ неверный: «Диалоги OpenCode» → «Ключ OpenCode», либо выбери другую модель." else "") +
+                            (if (text.contains("Variant unavailable")) "\n\n💡 Вариант модели не подходит: OpenCode 2 принимает только варианты из каталога модели. Убери вариант или впиши доступный в «Настройки OpenCode» → «Агент и вариант модели»; свои варианты можно добавить в «Доп. настройки JSON» (variants у модели)." else "") +
+                            (if (text.contains("Agent not found")) "\n\n💡 Агент не найден: проверь имя в «Настройки OpenCode» → «Агент и вариант модели». Свой агент сначала добавь в «Доп. настройки JSON» (agents); встроенные — build и plan." else "") +
                             (if (text.isBlank() || text.contains("not found")) "\n\n💡 Похоже, OpenCode не установлен: ☰ → Терминал → «Установить OpenCode». Для его бесплатных моделей может понадобиться вход: ☰ → Диалоги OpenCode → «Ключ OpenCode»." else ""),
                     )
                 }
@@ -7087,6 +7089,15 @@ class ChatController(
             return
         }
         beginStats()
+        if (openCodeMode && oc2 && trimmed.startsWith("/")) {
+            // Своя команда OpenCode 2: opencode run сам не разворачивает /команды, поэтому подставляем шаблон сами
+            val appCmds = setOf("/clear", "/reset", "/new", "/read-only", "/chat-only", "/sync", "/fork", "/stopall")
+            val head = trimmed.takeWhile { !it.isWhitespace() }.lowercase()
+            if (head !in appCmds) {
+                val expandedCmd = OpenCode2.expandCommand(trimmed, ocCommands + OpenCode2.extraCommands(ocExtraJson))
+                if (expandedCmd != null) { sendViaOpenCode(mentionExpand(expandedCmd), shown = trimmed); return }
+            }
+        }
         if (openCodeMode && trimmed.isNotEmpty() && !trimmed.startsWith("/")) { sendViaOpenCode(mentionExpand(extensions.expand(trimmed) ?: trimmed), shown = trimmed); return }
         if (antigravityMode && trimmed.isNotEmpty() && !trimmed.startsWith("/")) { sendViaAntigravity(mentionExpand(extensions.expand(trimmed) ?: trimmed)); return }
         if (settings.apiKey.isBlank()) {

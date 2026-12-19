@@ -3,6 +3,7 @@ package com.pocketcode
 import com.pocketcode.ui.SKIP_ANSWER
 import com.pocketcode.ui.parseQuestionCards
 import com.pocketcode.ui.questionAnswerText
+import com.pocketcode.ui.questionChoiceText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -67,6 +68,14 @@ class QuestionCardsTest {
     @Test
     fun ignoresPlainText() {
         assertNull(parseQuestionCards("Какой стек выбрать?"))
+    }
+
+    @Test
+    fun questionAllowsSeveralChosenOptionsAndCustomText() {
+        assertEquals("Гибкость, Скорость", questionChoiceText(listOf("Гибкость", "Скорость"), ""))
+        assertEquals("Гибкость, свой вариант", questionChoiceText(listOf("Гибкость"), " свой вариант "))
+        assertEquals("только текст", questionChoiceText(emptyList(), "только текст"))
+        assertEquals("", questionChoiceText(emptyList(), "  "))
     }
 
     @Test

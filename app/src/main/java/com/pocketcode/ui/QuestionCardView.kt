@@ -16,9 +16,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -127,27 +127,32 @@ private fun QuestionAnswerBlock(
     autoFocus: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
-    var selected by remember(item.index, q) { mutableStateOf(-1) }
+    // Можно выбрать несколько вариантов: нажатие переключает отметку, «Свой ответ» добавляется к ним.
+    var selected by remember(item.index, q) { mutableStateOf(setOf<Int>()) }
     var custom by remember(item.index, q) { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(item.index, q) { if (autoFocus) runCatching { focus.requestFocus() } }
     val pick = { i: Int ->
-        selected = i
-        custom = ""
+        selected = if (i in selected) selected - i else selected + i
     }
-    val answer = { custom.trim().ifBlank { q.options.getOrNull(selected)?.label.orEmpty() } }
-    val submit = { if (selected >= 0 || custom.isNotBlank()) onAnswer(listOf(q.question to answer())) }
+    val answer = {
+        questionChoiceText(selected.sorted().mapNotNull { q.options.getOrNull(it)?.label }, custom)
+    }
+    val submit = { if (selected.isNotEmpty() || custom.isNotBlank()) onAnswer(listOf(q.question to answer())) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(q.question, style = MaterialTheme.typography.titleMedium)
+        if (q.options.size > 1) {
+            Text("Можно выбрать несколько вариантов", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        }
         q.options.forEachIndexed { i, opt ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(if (selected == i) cs.primaryContainer else cs.surface)
+                    .background(if (i in selected) cs.primaryContainer else cs.surface)
                     .clickable { pick(i) }.padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RadioButton(selected = selected == i, onClick = { pick(i) })
+                Checkbox(checked = i in selected, onCheckedChange = { pick(i) })
                 Column(Modifier.weight(1f).padding(end = 4.dp)) {
                     Text(opt.label, style = MaterialTheme.typography.bodyMedium)
                     if (opt.description.isNotBlank()) {
@@ -158,7 +163,7 @@ private fun QuestionAnswerBlock(
         }
         OutlinedTextField(
             value = custom,
-            onValueChange = { custom = it; if (it.isNotBlank()) selected = -1 },
+            onValueChange = { custom = it },
             label = { Text("Свой ответ") },
             placeholder = { Text("Напиши, если варианты не подходят") },
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -170,7 +175,7 @@ private fun QuestionAnswerBlock(
             TextButton(onClick = { onAnswer(listOf(q.question to SKIP_ANSWER)) }) { Text("Пропустить") }
             Spacer(Modifier.weight(1f))
             Button(
-                enabled = selected >= 0 || custom.isNotBlank(),
+                enabled = selected.isNotEmpty() || custom.isNotBlank(),
                 onClick = { submit() },
             ) {
                 Text(if (item.index < item.questions.lastIndex) "Далее" else "Ответить")

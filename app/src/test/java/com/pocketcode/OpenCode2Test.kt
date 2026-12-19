@@ -196,6 +196,25 @@ class OpenCode2Test {
     }
 
     @Test
+    fun customCommandsExpandInPocketCode() {
+        val cmds = listOf(
+            OpenCode2.Cmd("review", "", "Review \$ARGUMENTS now"),
+            OpenCode2.Cmd("check", "", "Check \$1. Focus on \$2."),
+            OpenCode2.Cmd("explain", "", "Explain this code clearly."),
+        )
+        assertEquals("Review src/a.ts now", OpenCode2.expandCommand("/review src/a.ts", cmds))
+        assertEquals("Check src/a.ts. Focus on error handling.", OpenCode2.expandCommand("/CHECK src/a.ts \"error handling\"", cmds))
+        assertEquals("Explain this code clearly.\n\nsrc/cache.ts", OpenCode2.expandCommand("/explain src/cache.ts", cmds))
+        assertEquals("A one two three", OpenCode2.expandCommandTemplate("A \$1 \$2", "one two three"))
+        assertNull(OpenCode2.expandCommand("/unknown x", cmds))
+        assertNull(OpenCode2.expandCommand("review x", cmds))
+        assertNull(OpenCode2.expandCommand("/", cmds))
+        val extra = "{\"commands\":{\"audit\":{\"description\":\"d\",\"template\":\"Audit \$ARGUMENTS.\"}}}"
+        assertEquals("Audit core now.", OpenCode2.expandCommand("/audit core now", OpenCode2.extraCommands(extra)))
+        assertTrue(OpenCode2.extraCommands("{bad").isEmpty())
+    }
+
+    @Test
     fun installScriptHasValidSyntax() {
         val s = OpenCode2.installCommand()
         assertTrue(!s.contains("§") && !s.contains("@DIR@") && !s.contains("@ENV@"))

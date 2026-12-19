@@ -202,6 +202,52 @@ object OpenCode2 {
         return " --agent '$a'"
     }
 
+    /** Свои команды из доп. JSON (поле commands), чтобы PocketCode мог их так же разворачивать. */
+    fun extraCommands(extraJson: String): List<Cmd> {
+        val o = runCatching { Json.parseToJsonElement(extraJson.trim()) as? JsonObject }.getOrNull() ?: return emptyList()
+        val c = o["commands"] as? JsonObject ?: return emptyList()
+        return c.mapNotNull { (k, v) ->
+            val vo = v as? JsonObject ?: return@mapNotNull null
+            val t = str(vo, "template")
+            if (t.isBlank()) null else Cmd(k, str(vo, "description"), t)
+        }
+    }
+
+    /**
+     * Шаблон своей команды: $ARGUMENTS — все аргументы строкой, $1, $2… — по словам (кавычки группируют слова,
+     * старший номер забирает остаток). Если заполнителей нет, аргументы добавляются в конец через пустую строку.
+     */
+    fun expandCommandTemplate(template: String, argsLine: String): String {
+        val args = splitArgs(argsLine)
+        val posRe = Regex("""\$(\d+)""")
+        val maxPos = posRe.findAll(template).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it > 0 }.maxOrNull() ?: 0
+        var hasArg = false
+        val out = Regex("\\\$ARGUMENTS|\\\$(\\d+)").replace(template) { m ->
+            if (m.value == "\$ARGUMENTS") {
+                hasArg = true
+                argsLine
+            } else {
+                val n = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+                if (n <= 0) return@replace m.value
+                hasArg = true
+                if (n == maxPos) args.drop(n - 1).joinToString(" ") else args.getOrElse(n - 1) { "" }
+            }
+        }
+        return (if (!hasArg && argsLine.isNotBlank()) out.trimEnd() + "\n\n" + argsLine else out).trim()
+    }
+
+    /** «/review src/a.ts» → текст по шаблону своей команды; null — это не наша команда. */
+    fun expandCommand(text: String, commands: List<Cmd>): String? {
+        val t = text.trim()
+        if (!t.startsWith("/")) return null
+        val head = t.takeWhile { !it.isWhitespace() }
+        val name = head.drop(1).trim().lowercase()
+        if (name.isEmpty()) return null
+        val cmd = commands.firstOrNull { it.name.trim().removePrefix("/").lowercase() == name } ?: return null
+        if (cmd.template.isBlank()) return null
+        return expandCommandTemplate(cmd.template, t.drop(head.length).trim())
+    }
+
     /**
      * Конфиг с правами: чтение .env разрешено, вне проекта — всё (allowAll) или только /tmp и [granted].
      * Поиск переключён на [websearch] (по умолчанию бесплатный TinyFish): встроенный платный поиск OpenCode
@@ -283,7 +329,7 @@ Q: вопрос
 - вариант
 - вариант
 /QUESTIONS
-До 3 вопросов, 2-4 варианта, на языке пользователя. Приложение сразу покажет карточку, а ответ придёт следующим сообщением. Спрашивай только когда без ответа можно сделать не то; «продолжить?» не спрашивай.
+До 3 вопросов, 2-4 варианта, на языке пользователя. Приложение сразу покажет карточку, пользователь может выбрать один или несколько вариантов, а ответ придёт следующим сообщением. Спрашивай только когда без ответа можно сделать не то; «продолжить?» не спрашивай.
 - `websearch` работает через бесплатный TinyFish. Если поиск вернул ошибку (HTTP 402, 401, 403, 429), не повторяй тот же запрос: открой известный адрес через `webfetch` или скажи пользователю, чего не хватает.
 - `webfetch` при любой неудаче пишет только «Unable to fetch <адрес>» и скрывает причину (404, 403, таймаут, блокировка сайта). Не повторяй тот же адрес через `webfetch`. Если страница нужна, возьми её через `shell`: `curl -sL --max-time 30 -A 'Mozilla/5.0' '<адрес>' | head -c 60000` — curl в Linux работает. Если и curl не дал страницу, возьми другой источник или скажи пользователю, что сайт не отдаёт страницу.
 """.trimIndent()

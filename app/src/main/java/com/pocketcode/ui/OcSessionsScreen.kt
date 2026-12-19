@@ -290,7 +290,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Агент и вариант модели (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Агент решает, что модели можно делать: build правит код и запускает команды, plan только читает и планирует. Свой агент добавь в «Доп. настройки JSON» (agents) и впиши его имя сюда. Вариант модели добавляется к ней как провайдер/модель#вариант (например, high) и задаётся в «Доп. настройки JSON» (providers). Выбор действует на следующие запросы в чате.",
+                        "Агент решает, что модели можно делать: build правит код и запускает команды, plan только читает и планирует. Свой агент добавь в «Доп. настройки JSON» (agents) и впиши его имя сюда. Вариант модели добавляется к ней как провайдер/модель#вариант (например, deep). OpenCode 2 принимает только варианты из каталога модели; если вариант неизвестен, он вернёт ошибку «Variant unavailable». Свои варианты задаются в «Доп. настройки JSON» в variants у модели. Выбор действует на следующие запросы в чате.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text("Агент:", style = MaterialTheme.typography.labelMedium)
@@ -313,7 +313,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("MCP-серверы (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "MCP-сервер даёт OpenCode новые инструменты. Локальный запускается командой (например, npx -y пакет), удалённый работает по адресу https://… . Команда пишется как в терминале, кавычки сохраняют пробелы.",
+                        "MCP-сервер даёт OpenCode новые инструменты. Локальный запускается командой (например, npx -y пакет), удалённый работает по адресу https://… . Команда пишется как в терминале, кавычки сохраняют пробелы. Сервер подключается при следующем запросе; если команда падает, инструменты сервера не появятся — проверь команду в Терминале.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     vm.ocMcpList.forEach { m ->
@@ -347,7 +347,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Плагины (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Плагин — пакет npm или путь, который OpenCode подключает при запуске (plugins в конфиге). Не подключай незнакомые плагины: они видят код и ключи проекта.",
+                        "Плагин — пакет npm или путь к папке плагина, который OpenCode подключает при запуске (plugins в конфиге). Файл вместо папки OpenCode пропускает. Не подключай незнакомые плагины: они видят код и ключи проекта.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     vm.ocPlugins.forEach { p ->
@@ -358,7 +358,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                     }
                     androidx.compose.material3.OutlinedTextField(
                         value = pluginIn, onValueChange = { pluginIn = it }, singleLine = true,
-                        label = { Text("Имя плагина или путь (например, opencode-acme-plugin)") }, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Имя плагина или путь к папке (например, opencode-acme-plugin)") }, modifier = Modifier.fillMaxWidth(),
                     )
                     Button(onClick = { pluginMsg = vm.ocPluginAdd(pluginIn); if (pluginMsg?.startsWith("Плагин") == true) pluginIn = "" }, enabled = pluginIn.isNotBlank()) { Text("Добавить плагин") }
                     pluginMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -368,7 +368,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Свои команды (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Своя слэш-команда OpenCode: имя (латиницей), короткое описание и текст, который получит модель. Например, имя review и текст «Проверь изменения в проекте и найди ошибки».",
+                        "Своя слэш-команда OpenCode: имя (латиницей), короткое описание и текст, который получит модель. Например, имя review и текст «Проверь изменения в проекте и найди ошибки». Вызов из чата: /review и через пробел аргументы. В шаблоне работают \$ARGUMENTS (все аргументы) и \$1, \$2… (по словам); если их нет, аргументы добавятся в конец. Сам opencode run команды не разворачивает, поэтому PocketCode подставляет шаблон сам.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     vm.ocCommands.forEach { c ->
