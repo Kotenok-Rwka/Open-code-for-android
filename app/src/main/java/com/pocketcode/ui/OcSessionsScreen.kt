@@ -265,7 +265,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                         AppSwitch(checked = vm.ocTryAll, onCheckedChange = { vm.setOcTryAllValue(it) })
                     }
                     Text(
-                        "Включено: дал задачу — приложение работает, пока не нажмёшь «Стоп». Если модель ответила ошибкой (лимит, 429, вход, сеть), оно само переключается на следующую модель и повторяет задачу. Если модель написала «готово», оно всё равно продолжает: просит проверить и доделать. Остановится, когда ошибка будет у всех моделей, когда модель задаст вопрос карточкой или когда сработает страховка от бесконечного цикла.",
+                        "Включено: дал задачу — приложение работает, пока не нажмёшь «Стоп». Если модель ответила ошибкой (лимит, 429, вход, сеть), оно само переключается на следующую модель и повторяет задачу. Если модель написала «готово», оно всё равно продолжает: просит проверить и доделать. Остановится, когда ошибка будет у всех моделей, когда модель задаст вопрос карточкой, когда начнёт повторять один и тот же ответ (см. ниже) или когда сработает страховка от бесконечного цикла.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text("Страховка от бесконечного цикла: остановиться и спросить тебя, если столько автопродолжений подряд прошло без изменений в файлах:", style = MaterialTheme.typography.bodySmall)
@@ -282,6 +282,34 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                     }
                     Text(
                         "Приложение сравнивает файлы проекта до и после каждого автопродолжения. Если модель несколько раз подряд отвечает «готово», а файлы не меняются, оно остановится и спросит, продолжать ли: так оно не зациклится и не потратит лимит впустую. Если файлы меняются, работа идёт дальше. Значение «выкл» отключает соответственную проверку.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Text("Остановиться, если модель повторила один и тот же ответ подряд (без разметки, регистра и пробелов):", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(2 to "2", 3 to "3", 4 to "4", 5 to "5", 0 to "выкл").forEach { (v, l) ->
+                            androidx.compose.material3.FilterChip(selected = vm.ocRepeatStop == v, onClick = { vm.setOcRepeatStopValue(v) }, label = { Text(l) })
+                        }
+                    }
+                    Text(
+                        "Если модель несколько раз подряд пишет одно и то же (например, «задача завершена»), режим «До конца» остановится и не будет слать продолжения впустую. «выкл» отключает эту проверку.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = vm.ocKeepPrompt, onValueChange = { vm.setOcKeepPromptValue(it) }, modifier = Modifier.fillMaxWidth(), minLines = 2,
+                        label = { Text("Текст продолжения в режиме «До конца»") },
+                        placeholder = { Text(OpenCode2.KEEP_GOING_DEFAULT, style = MaterialTheme.typography.labelSmall) },
+                    )
+                    Text(
+                        "Этот текст PocketCode отправляет модели, когда она закончила ответ, а режим «До конца» включён. Пусто — стандартный текст про проверку и доделку.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = vm.ocLoopStopText, onValueChange = { vm.setOcLoopStopTextValue(it) }, modifier = Modifier.fillMaxWidth(), minLines = 2,
+                        label = { Text("Текст при остановке из-за повторов") },
+                        placeholder = { Text("🛑 Режим «До конца» остановлен: модель повторила один и тот же ответ {n} раз(а) подряд — похоже на зацикливание. Напиши, что делать дальше…", style = MaterialTheme.typography.labelSmall) },
+                    )
+                    Text(
+                        "Это сообщение появится в чате, когда сработает любая страховка от зацикливания. {n} заменяется на число повторов или продолжений. Пусто — стандартный текст. Менять эти поля лучше при выключенном агенте.",
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }

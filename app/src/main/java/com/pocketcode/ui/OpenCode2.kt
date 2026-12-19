@@ -453,6 +453,36 @@ echo "код установки: 0"
     fun tryLoopStop(noChange: Int, total: Int, maxNoChange: Int, maxTotal: Int): Boolean =
         (maxNoChange > 0 && noChange >= maxNoChange) || (maxTotal > 0 && total >= maxTotal)
 
+    /** Текст по умолчанию, который приложение отправляет модели после её ответа в режиме «До конца». */
+    const val KEEP_GOING_DEFAULT = "Продолжай работу над задачей. Не останавливайся, даже если кажется, что всё готово: проверь результат, найди недоделанное и заверши задачу полностью."
+
+    /** Текст продолжения: свой из настроек или стандартный, если пусто. */
+    fun keepGoingPrompt(custom: String): String = custom.trim().ifEmpty { KEEP_GOING_DEFAULT }
+
+    /**
+     * Ответ модели без разметки, регистра и лишних пробелов — так сравнение находит одинаковые ответы,
+     * даже если модель поменяла звёздочки, пробелы или регистр.
+     */
+    fun normalizeAnswer(text: String): String = text
+        .replace(Regex("```[\\s\\S]*?```"), " ")
+        .replace(Regex("[#*_`>\\-]+"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .lowercase()
+
+    /** true, если новый ответ модели повторяет предыдущий (приводит к зацикливанию). */
+    fun repeatedAnswer(prevNorm: String, nextText: String): Boolean {
+        val n = normalizeAnswer(nextText)
+        return n.isNotEmpty() && n == prevNorm
+    }
+
+    /** Текст остановки «До конца»: свой из настроек ({n} — число повторов) или стандартный. */
+    fun loopStopMessage(custom: String, count: Int, repeated: Boolean): String {
+        val def = if (repeated) "🛑 Режим «До конца» остановлен: модель повторила один и тот же ответ $count раз(а) подряд — похоже на зацикливание. Напиши, что делать дальше, или измени настройки в «Настройки OpenCode»."
+        else "🛑 Режим «До конца» остановлен и спрашивает тебя: модель уже $count раз(а) подряд продолжила работу, но файлы в проекте не изменились — похоже на зацикливание. Продолжить? Напиши «продолжай», уточни задачу или измени настройки в «Настройки OpenCode»."
+        return custom.trim().ifEmpty { def }.replace("{n}", count.toString())
+    }
+
     /** Предупреждение: вход есть, но модель бесплатная (или не выбрана) — её лимит от входа не меняется. */
     fun freeModelWarning(providers: List<String>, model: String): String? {
         if (providers.none { it == "opencode" || it == "opencode-go" }) return null

@@ -426,6 +426,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenTerminal = { screen = Screen.TERMINAL },
                                 onOpenGit = { screen = Screen.GIT },
                                 onOpenOcSessions = { screen = Screen.OCSESSIONS },
+                                onOpenOcSettings = { screen = Screen.OCSETTINGS },
                                 onOpenDiff = { screen = Screen.DIFF },
                                 onOpenPhone = { openFrom(Screen.CHAT, Screen.PHONE) },
                                 onOpenLearn = { openFrom(Screen.CHAT, Screen.LEARN) },

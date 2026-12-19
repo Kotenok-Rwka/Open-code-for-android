@@ -215,6 +215,34 @@ class OpenCode2Test {
     }
 
     @Test
+    fun repeatedAnswersAreDetectedAndStopped() {
+        val a = "Задача в этой среде завершена. Нужна ручная браузерная проверка."
+        val n = OpenCode2.normalizeAnswer(a)
+        assertTrue(OpenCode2.repeatedAnswer(n, "  Задача в этой среде завершена.\nНужна ручная браузерная проверка.  "))
+        assertTrue(OpenCode2.repeatedAnswer(OpenCode2.normalizeAnswer("**Готово**"), "готово"))
+        assertTrue(!OpenCode2.repeatedAnswer(n, "Задача завершена частично: осталось проверить сборку."))
+        assertTrue(!OpenCode2.repeatedAnswer("", "   "))
+        assertEquals(OpenCode2.KEEP_GOING_DEFAULT, OpenCode2.keepGoingPrompt("  "))
+        assertEquals("Сделай ещё", OpenCode2.keepGoingPrompt(" Сделай ещё "))
+        assertTrue(OpenCode2.loopStopMessage("", 2, true).contains("2"))
+        assertEquals("Стоп после 4", OpenCode2.loopStopMessage("Стоп после {n}", 4, true))
+    }
+
+    @Test
+    fun focusLinesShowLatestOutputAndActivity() {
+        val items = listOf(
+            com.pocketcode.session.UiItem.User("задача"),
+            com.pocketcode.session.UiItem.Assistant("строка 1\nстрока 2"),
+        )
+        assertEquals(listOf("строка 1", "строка 2"), com.pocketcode.ui.focusLines(items, false))
+        assertEquals(listOf("строка 1", "строка 2"), com.pocketcode.ui.focusLines(items, false, maxLines = 2))
+        val withTool = items + com.pocketcode.session.UiItem.Tool("shell", "npm test", null, false)
+        assertEquals(listOf("строка 1", "строка 2", "🔧 shell: npm test …"), com.pocketcode.ui.focusLines(withTool, true))
+        assertTrue(com.pocketcode.ui.focusLines(emptyList(), true).single().contains("OpenCode"))
+        assertTrue(com.pocketcode.ui.focusLines(emptyList(), false).isEmpty())
+    }
+
+    @Test
     fun installScriptHasValidSyntax() {
         val s = OpenCode2.installCommand()
         assertTrue(!s.contains("§") && !s.contains("@DIR@") && !s.contains("@ENV@"))

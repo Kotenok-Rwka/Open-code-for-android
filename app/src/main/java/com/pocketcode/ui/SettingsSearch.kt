@@ -57,6 +57,8 @@ val SETTING_INDEX = listOf(
     SettingEntry("Лимиты и бюджет запросов OpenCode", "Агент → Настройки OpenCode", "429 лимит бюджет запросов в день повтор запасная модель", "OCSETTINGS"),
     SettingEntry("Доступ OpenCode вне проекта / root", "Агент → Настройки OpenCode", "доступ вне папки проекта root рут proc разрешить запретить спрашивать external directory", "OCSETTINGS"),
     SettingEntry("Автосжатие беседы OpenCode", "Агент → Настройки OpenCode", "сжатие compact автосжатие контекст беседа", "OCSETTINGS"),
+    SettingEntry("Тексты «До конца» и повторы ответов", "Агент → Настройки OpenCode", "до конца повтор цикл зацикливание текст продолжения остановка страховка", "OCSETTINGS"),
+    SettingEntry("Режим фокуса («Только вывод»)", "Чат → ⋮ → Только вывод (фокус)", "фокус только вывод экран бегущая строка", "CHAT"),
     SettingEntry("Среда Linux", "Ещё → Среда Linux", "linux линукс alpine proot установить bash python git node apk", "LINUX"),
     SettingEntry("Root и доступ агента к Android", "Ещё → Root и Android", "root рут pcroot агент android выйти система dumpsys magisk su мост диагностика звук уведомления команда", "ROOT"),
     SettingEntry("Устройства, ADB и root", "Ещё → Устройства и ADB", "adb root рут устройство подключить usb беспроводная отладка", "DEVICES"),
