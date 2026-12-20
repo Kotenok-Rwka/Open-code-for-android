@@ -35,6 +35,8 @@ object AntigravityCli {
         Официальный установщик — это bash-скрипт. На Alpine bash часто нет, поэтому установщик ставит его сам. Если agy падает с «Illegal instruction», у процессора нет инструкций ARMv8.1 (LSE): установщик PocketCode поставит эмулятор qemu-aarch64 и запустит agy через него (медленнее). Если это не помогло — эта сборка на телефоне не работает, это бета.
 
         После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка».
+
+        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы и запускает команды. Остановить его можно кнопкой «Стоп»; запрос без ответа дольше 5 минут или дольше 15 минут всего останавливается сам.
     """.trimIndent()
 
     /**
@@ -110,6 +112,20 @@ object AntigravityCli {
     /** Команда для чата: получить IPv4 и IPv6 с ipinfo.io, чтобы показать страну при ошибке региона. */
     fun ipCommand(): String = IP_SCRIPT.replace('§', '$')
 
+    /**
+     * Флаги headless-запуска agy: без --dangerously-skip-permissions инструменты в `agy -p`
+     * отклоняются, и агент может бесконечно пытаться их вызвать; --print-timeout даёт предел времени.
+     */
+    const val RUN_FLAGS = "--dangerously-skip-permissions --print-timeout 10m "
+
+    /** Старый agy не знает флагов запуска: возвращает true, если ошибка именно про них. */
+    fun unknownRunFlag(raw: String): Boolean {
+        val s = raw.lowercase()
+        val flagErr = s.contains("flag provided but not defined") || s.contains("unknown flag") ||
+            s.contains("flag needs an argument") || s.contains("no such flag")
+        return flagErr && (s.contains("print-timeout") || s.contains("dangerously-skip-permissions"))
+    }
+
     /** Короткая строка из ответа ipinfo.io: адрес, страна, город и провайдер. */
     fun parseIpInfo(raw: String): String? {
         val t = raw.trim()
@@ -160,13 +176,36 @@ else
 fi
 """.trimIndent()
 
-    /** Одно событие потока `agy --output-format stream-json`. */
+    /**
+     * Одно событие потока `agy --output-format stream-json`.
+     * done — пришло финальное событие `result`: ответ готов, процесс agy может ещё ждать ввода.
+     */
     data class Event(
         val conversationId: String? = null,
         val textDelta: String = "",
         val answer: String? = null,
         val error: String? = null,
+        val done: Boolean = false,
+        val stepType: String = "",
+        val state: String = "",
+        val toolName: String = "",
+        val toolDetail: String = "",
     )
+
+    /** Короткое описание параметров инструмента из step_update (команда или путь), одна строка. */
+    private fun toolDetail(info: org.json.JSONObject?): String {
+        val params = info?.optJSONObject("parameters") ?: return ""
+        val keys = listOf("CommandLine", "command", "Command", "Path", "path", "FilePath", "file_path", "TargetFile", "AbsolutePath", "Query", "query", "URL", "url")
+        for (k in keys) {
+            val v = params.optString(k).trim()
+            if (v.isNotEmpty()) return v.replace(Regex("\\s+"), " ").take(120)
+        }
+        for (k in params.keys()) {
+            val v = params.optString(k).trim()
+            if (v.isNotEmpty()) return v.replace(Regex("\\s+"), " ").take(120)
+        }
+        return ""
+    }
 
     /**
      * Разбирает одну строку NDJSON. Возвращает null для строк, которые событиями не являются
@@ -180,22 +219,44 @@ fi
         return when (o.optString("event")) {
             "init" -> Event(conversationId = topId)
             "step_update" -> {
-                val s = o.optJSONObject("step_update")
+                val s = o.optJSONObject("step_update") ?: return Event(conversationId = topId)
+                val type = s.optString("step_type").trim()
+                val info = s.optJSONObject("tool_info")
+                val tool = s.optString("tool_name").trim().ifBlank { info?.optString("name").orEmpty().trim() }
                 Event(
-                    conversationId = s?.optString("conversation_id")?.takeIf { it.isNotBlank() } ?: topId,
-                    textDelta = s?.optString("text_delta").orEmpty(),
+                    conversationId = s.optString("conversation_id").takeIf { it.isNotBlank() } ?: topId,
+                    // Текст ответа идёт только от шагов agent_response; остальное — служебные шаги.
+                    textDelta = if (type.isEmpty() || type == "agent_response") s.optString("text_delta").orEmpty() else "",
+                    stepType = type,
+                    state = s.optString("state").trim().uppercase(),
+                    toolName = tool,
+                    toolDetail = if (type == "tool") toolDetail(info) else "",
                 )
             }
             "result" -> {
-                val r = o.optJSONObject("result") ?: return Event(conversationId = topId)
+                val r = o.optJSONObject("result") ?: return Event(conversationId = topId, done = true)
+                val status = r.optString("status").trim()
+                val ok = status.isEmpty() || status.equals("SUCCESS", ignoreCase = true)
+                val response = r.optString("response")
+                var err = r.optString("error").trim()
+                if (err.isEmpty() && !ok) err = response.trim().ifBlank { status }
                 Event(
                     conversationId = r.optString("conversation_id").takeIf { it.isNotBlank() } ?: topId,
-                    answer = r.optString("response"),
-                    error = r.optString("error").takeIf { it.isNotBlank() },
+                    answer = response,
+                    error = err.takeIf { it.isNotBlank() },
+                    done = true,
+                    state = status.uppercase(),
                 )
             }
             else -> null
         }
+    }
+
+    /** Строка прогресса под текстом ответа: что agy делает прямо сейчас (один шаг, а не весь лог). */
+    fun progressLine(toolName: String, toolDetail: String): String {
+        val name = toolName.trim().ifBlank { "инструмент" }
+        val d = toolDetail.trim()
+        return "⏳ Antigravity: " + name + (if (d.isNotEmpty()) " — " + d else "") + "…"
     }
 
     /** Модель из `agy models`: slug для `--model` и подпись для списка. */

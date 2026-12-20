@@ -208,6 +208,41 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun parsesToolStepsAndResultDone() {
+        val tool = AntigravityCli.parseEvent("""{"event":"step_update","step_update":{"conversation_id":"c1","step_index":4,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"}}}}""")!!
+        assertEquals("c1", tool.conversationId)
+        assertEquals("tool", tool.stepType)
+        assertEquals("run_command", tool.toolName)
+        assertEquals("ls -la", tool.toolDetail)
+        assertEquals("", tool.textDelta)
+        assertTrue(AntigravityCli.progressLine(tool.toolName, tool.toolDetail).contains("run_command — ls -la"))
+        // Текст берётся только с шагов agent_response, не с остальных.
+        val agent = AntigravityCli.parseEvent("""{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"Hel"}}""")!!
+        assertEquals("Hel", agent.textDelta)
+        assertTrue(!agent.done)
+        val other = AntigravityCli.parseEvent("""{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"checkpoint","text_delta":"x"}}""")!!
+        assertEquals("", other.textDelta)
+        val ok = AntigravityCli.parseEvent("""{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"Готово"}}""")!!
+        assertTrue(ok.done)
+        assertEquals("Готово", ok.answer)
+        assertEquals(null, ok.error)
+        val bad = AntigravityCli.parseEvent("""{"event":"result","result":{"status":"ERROR","response":"","error":"boom"}}""")!!
+        assertTrue(bad.done)
+        assertEquals("boom", bad.error)
+        val failed = AntigravityCli.parseEvent("""{"event":"result","result":{"status":"FAILURE","response":"region blocked"}}""")!!
+        assertEquals("region blocked", failed.error)
+    }
+
+    @Test
+    fun runFlagsAutoApproveToolsAndFallbackForOldAgy() {
+        assertTrue(AntigravityCli.RUN_FLAGS.contains("--dangerously-skip-permissions"))
+        assertTrue(AntigravityCli.RUN_FLAGS.contains("--print-timeout"))
+        assertTrue(AntigravityCli.unknownRunFlag("flag provided but not defined: -print-timeout"))
+        assertTrue(AntigravityCli.unknownRunFlag("unknown flag --dangerously-skip-permissions"))
+        assertEquals(false, AntigravityCli.unknownRunFlag("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"))
+    }
+
+    @Test
     fun unlockerNoteNamesSourceAndLimits() {
         assertTrue(AgUnlocker.NOTE.contains("github.com/confeden/Antigravity"))
         assertTrue(AgUnlocker.LINK.startsWith("https://github.com/confeden/Antigravity"))

@@ -7014,44 +7014,130 @@ class ChatController(
         // Модель из списка `agy models`; без выбора agy берёт модель по умолчанию.
         val model = agModel?.filter { it.isLetterOrDigit() || it in "-_./:" }?.takeIf { it.isNotEmpty() }
             ?.let { "--model " + it + " " } ?: ""
-        val cmd = proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + model + resume + "-p " + q
+        // Инструменты agy в headless-режиме по умолчанию отклоняются, и агент может ходить по кругу.
+        // Поэтому включаем авто-разрешение и предел времени; старый agy без этих флагов — повтор без них.
+        fun agCommand(flags: String): String =
+            proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + model + resume + "-p " + q
         val myRun = ++runId
         job = scope.launch {
             var proc: Process? = null
             try {
                 withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
-                val pb = linuxShell.builder(cmd, workspace.root).redirectErrorStream(true)
-                val p = pb.start()
-                proc = p
-                p.outputStream.close()
                 val raw = StringBuilder()
                 val shown = StringBuilder()
                 var answer: String? = null
                 var convId: String? = null
                 var evError: String? = null
-                var lastPaint = 0L
-                withContext(Dispatchers.IO) {
-                    p.inputStream.bufferedReader().use { r ->
-                        while (true) {
-                            val line = try { r.readLine() } catch (e: java.io.IOException) { null } ?: break
-                            raw.append(line).append('\n')
-                            val ev = AntigravityCli.parseEvent(line) ?: continue
-                            ev.conversationId?.let { convId = it }
-                            if (ev.textDelta.isNotEmpty()) shown.append(ev.textDelta)
-                            ev.answer?.let { answer = it }
-                            ev.error?.let { evError = it }
-                            val now = System.currentTimeMillis()
-                            if (shown.isNotEmpty() && now - lastPaint > 700) {
-                                lastPaint = now
-                                val clean = ansi.replace(shown.toString(), "").trim()
-                                withContext(Dispatchers.Main) {
-                                    if (at >= 0 && at < items.size) items[at] = UiItem.Assistant(clean)
+                var code = -1
+                var timeoutMsg: String? = null
+                var flags = AntigravityCli.RUN_FLAGS
+                var attempt = 0
+                while (true) {
+                    raw.setLength(0); shown.setLength(0)
+                    answer = null; convId = null; evError = null; code = -1; timeoutMsg = null
+                    var lastPaint = 0L
+                    var status = ""
+                    val idleMs = 5 * 60_000L
+                    val totalMs = 15 * 60_000L
+                    val pb = linuxShell.builder(agCommand(flags), workspace.root).redirectErrorStream(true)
+                    val p = pb.start()
+                    proc = p
+                    p.outputStream.close()
+                    // Вывод читается в отдельном потоке через очередь: так
+                    // 1) «Стоп» и таймаут сразу прерывают ожидание, даже если agy молчит;
+                    // 2) можно выйти сразу после события result, не дожидаясь выхода agy.
+                    val end = Any()
+                    val lines = java.util.concurrent.LinkedBlockingQueue<Any>()
+                    val reader = Thread {
+                        try {
+                            p.inputStream.bufferedReader().use { r ->
+                                while (true) {
+                                    val l = try { r.readLine() } catch (e: java.io.IOException) { null } ?: break
+                                    lines.put(l)
                                 }
                             }
+                        } catch (_: Throwable) {
+                        } finally {
+                            lines.offer(end)
+                        }
+                    }.apply { isDaemon = true; name = "agy-reader"; start() }
+                    suspend fun paint() {
+                        val now = System.currentTimeMillis()
+                        if (now - lastPaint < 700) return
+                        lastPaint = now
+                        val clean = ansi.replace(shown.toString(), "").trim()
+                        val txt = listOf(clean, status).filter { it.isNotEmpty() }.joinToString("\n\n")
+                            .ifBlank { "⏳ Antigravity (бета) думает… Первый ответ может идти минуту." }
+                        withContext(Dispatchers.Main) {
+                            if (at >= 0 && at < items.size) items[at] = UiItem.Assistant(txt)
                         }
                     }
+                    val startedAt = System.currentTimeMillis()
+                    var lastEventAt = startedAt
+                    var gotResult = false
+                    while (true) {
+                        val now = System.currentTimeMillis()
+                        val leftTotal = totalMs - (now - startedAt)
+                        if (leftTotal <= 0) {
+                            timeoutMsg = "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен."
+                            break
+                        }
+                        val waitMs = minOf(idleMs - (now - lastEventAt), leftTotal).coerceAtLeast(1)
+                        val item = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                            lines.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        }
+                        if (item == null) {
+                            timeoutMsg = if (System.currentTimeMillis() - lastEventAt >= idleMs)
+                                "Antigravity не отвечал ${idleMs / 60_000} мин — запрос остановлен."
+                            else "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен."
+                            break
+                        }
+                        if (item === end) break
+                        val line = item as String
+                        raw.append(line).append('\n')
+                        lastEventAt = System.currentTimeMillis()
+                        val ev = AntigravityCli.parseEvent(line) ?: continue
+                        ev.conversationId?.let { convId = it }
+                        if (ev.textDelta.isNotEmpty()) {
+                            shown.append(ev.textDelta)
+                            status = ""
+                            paint()
+                        }
+                        ev.answer?.let { answer = it }
+                        ev.error?.let { evError = it }
+                        when {
+                            ev.stepType == "tool" && ev.state == "ACTIVE" -> {
+                                status = AntigravityCli.progressLine(ev.toolName, ev.toolDetail)
+                                paint()
+                            }
+                            ev.stepType == "tool" && ev.state != "ACTIVE" && status.isNotEmpty() -> status = ""
+                            ev.stepType.isNotEmpty() && ev.stepType != "agent_response" && ev.stepType != "tool" &&
+                                ev.state == "ACTIVE" && status.isEmpty() -> {
+                                status = "⏳ Antigravity работает…"
+                                paint()
+                            }
+                        }
+                        if (ev.done) { gotResult = true; break }
+                    }
+                    reader.interrupt()
+                    if (gotResult) {
+                        // agy в stream-json может остаться жить после result и ждать ввод: не ждём его.
+                        val ended = runCatching { p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+                        if (!ended) p.destroyForcibly()
+                        code = 0
+                    } else {
+                        val ended = runCatching { p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+                        code = if (ended) runCatching { p.exitValue() }.getOrDefault(0) else { p.destroyForcibly(); -1 }
+                    }
+                    if (attempt == 0 && flags.isNotEmpty() && timeoutMsg == null && code != 0 &&
+                        AntigravityCli.unknownRunFlag(raw.toString())) {
+                        attempt++
+                        flags = ""
+                        runCatching { p.destroyForcibly() }
+                        continue
+                    }
+                    break
                 }
-                val code = runCatching { p.waitFor() }.getOrDefault(-1)
                 val body = ansi.replace((answer ?: shown.toString()).trim(), "").trim()
                 // Id запоминаем в этом чате: следующий запрос продолжится именно эту беседу.
                 val gotId = convId
@@ -7068,7 +7154,14 @@ class ChatController(
                     agConversationId = null
                     persist()
                 }
-                if (body.isBlank() || code != 0) {
+                if (timeoutMsg != null) {
+                    lastRunFailed = true
+                    val tailOut = ansi.replace((answer ?: shown.toString()).trim(), "").trim().takeLast(1200)
+                    items += UiItem.Error(
+                        timeoutMsg + "\n\nЭто не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.\n\nВывод agy:\n" +
+                            tailOut.ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200).ifBlank { "(пусто)" } },
+                    )
+                } else if (body.isBlank() || code != 0) {
                     lastRunFailed = true
                     val shownErr = (body.ifBlank { evError.orEmpty() }).takeLast(1200)
                         .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
