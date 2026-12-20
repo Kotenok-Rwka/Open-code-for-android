@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,30 +35,20 @@ import com.pocketcode.session.UiItem
  * (инструмент или заметка), без повторов соседних строк. Пусто — агент ещё ничего не написал.
  */
 fun focusLines(items: List<UiItem>, running: Boolean, maxLines: Int = 14): List<String> {
-    val lastAssistantIdx = items.indexOfLast { it is UiItem.Assistant && it.text.isNotBlank() && !it.text.startsWith("⏳") }
-    val lastActivityIdx = items.indexOfLast { it is UiItem.Notice || it is UiItem.Tool || it is UiItem.Error }
-    val out = ArrayList<String>()
-    if (lastActivityIdx > lastAssistantIdx) {
-        when (val it = items[lastActivityIdx]) {
-            is UiItem.Notice -> out += it.text
-            is UiItem.Tool -> out += "🔧 " + it.name + ": " + it.description.replace(Regex("\\s+"), " ").trim() +
-                (if (it.output == null) " …" else if (it.isError) " · ошибка" else " · готово")
-            is UiItem.Error -> out += "Ошибка: " + it.text
-            else -> {}
-        }
-    }
-    if (lastAssistantIdx >= 0) {
-        val text = (items[lastAssistantIdx] as UiItem.Assistant).text
-        val lines = text.lines().map { it.trimEnd() }.filter { it.isNotBlank() }
-        if (out.isEmpty()) {
-            out += lines.filterNot { it.startsWith("⏳") }.takeLast(maxLines)
-        } else {
-            val room = (maxLines - out.size).coerceAtLeast(0)
-            if (room > 0) out.addAll(0, lines.filterNot { it.startsWith("⏳") }.takeLast(room))
-        }
-    } else if (out.isEmpty() && running) {
-        out += "⏳ OpenCode запускается и думает…"
-    }
+    fun linesOf(text: String) = text.lines().map { it.trimEnd() }.filter { it.isNotBlank() && !it.startsWith("⏳") }
+    val answerIdx = items.indexOfLast { it is UiItem.Assistant && it.text.isNotBlank() && !it.text.startsWith("⏳") }
+    val activityIdx = items.indexOfLast { it is UiItem.Notice || it is UiItem.Tool || it is UiItem.Error }
+    val activity = if (activityIdx > answerIdx) when (val a = items[activityIdx]) {
+        is UiItem.Notice -> a.text
+        is UiItem.Tool -> "🔧 " + a.name + ": " + a.description.replace(Regex("\\s+"), " ").trim() +
+            (if (a.output == null) " …" else if (a.isError) " · ошибка" else " · готово")
+        is UiItem.Error -> "Ошибка: " + a.text
+        else -> null
+    } else null
+    val answer = (items.getOrNull(answerIdx) as? UiItem.Assistant)?.let { linesOf(it.text) }.orEmpty()
+    val room = (maxLines - (if (activity != null) 1 else 0)).coerceAtLeast(0)
+    val out = answer.takeLast(room) + listOfNotNull(activity)
+    if (out.isEmpty()) return if (running) listOf("⏳ OpenCode запускается и думает…") else emptyList()
     val dedup = ArrayList<String>()
     for (s in out) if (dedup.lastOrNull() != s) dedup += s
     return dedup.takeLast(maxLines)
@@ -80,19 +71,17 @@ fun FocusOverlay(vm: ChatController, onExit: () -> Unit) {
     val running = vm.running
     val needsInput = vm.approval != null || vm.pendingQuestionCard() != null
     val lines = focusLines(vm.items, running)
-    val status = when {
-        needsInput -> "Нужен твой ответ — закрой окно и ответь"
-        running -> "Агент работает…"
-        lines.isNotEmpty() -> "Готово"
-        else -> "Ожидание"
-    }
-    val statusColor = when {
-        needsInput -> Color(0xFFFFC857)
-        running -> Color(0xFF7CF7D4)
-        else -> Color(0xFF5B6B85)
+    val (status, statusColor) = when {
+        needsInput -> "Нужен твой ответ — закрой окно и ответь" to Color(0xFFFFC857)
+        running -> "Агент работает…" to Color(0xFF7CF7D4)
+        lines.isNotEmpty() -> "Готово" to Color(0xFF5B6B85)
+        else -> "Ожидание" to Color(0xFF5B6B85)
     }
     val scroll = rememberScrollState()
-    LaunchedEffect(lines) { scroll.animateScrollTo(scroll.maxValue) }
+    LaunchedEffect(lines) {
+        withFrameNanos { }
+        scroll.scrollTo(scroll.maxValue)
+    }
     Box(Modifier.fillMaxSize().background(Color(0xFF05080F))) {
         Column(Modifier.fillMaxSize().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
