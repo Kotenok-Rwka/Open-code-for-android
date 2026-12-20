@@ -36,7 +36,7 @@ object AntigravityCli {
 
         После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка».
 
-        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы и запускает команды. Остановить его можно кнопкой «Стоп»; запрос без ответа дольше 5 минут или дольше 15 минут всего останавливается сам.
+        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы и запускает команды. Остановить его можно кнопкой «Стоп»; запрос без ответа дольше 10 минут или дольше 16 минут всего останавливается сам.
     """.trimIndent()
 
     /**
@@ -117,13 +117,28 @@ object AntigravityCli {
      * отклоняются, и агент может бесконечно пытаться их вызвать; --print-timeout даёт предел времени.
      */
     const val RUN_FLAGS = "--dangerously-skip-permissions --print-timeout 10m "
+    const val RUN_FLAGS_NO_TIMEOUT = "--dangerously-skip-permissions "
 
     /** Старый agy не знает флагов запуска: возвращает true, если ошибка именно про них. */
     fun unknownRunFlag(raw: String): Boolean {
         val s = raw.lowercase()
         val flagErr = s.contains("flag provided but not defined") || s.contains("unknown flag") ||
-            s.contains("flag needs an argument") || s.contains("no such flag")
+            s.contains("unknown option") || s.contains("unrecognized flag") || s.contains("no such flag") ||
+            s.contains("flag needs an argument")
         return flagErr && (s.contains("print-timeout") || s.contains("dangerously-skip-permissions"))
+    }
+
+    /**
+     * Следующие флаги после ошибки «неизвестный флаг»: убираем только тот флаг, который
+     * не знает старый agy (сначала --print-timeout, потом --dangerously-skip-permissions).
+     * Если ошибка не про флаги или убирать нечего — возвращает current без изменений.
+     */
+    fun nextRunFlags(current: String, raw: String): String {
+        if (!unknownRunFlag(raw)) return current
+        val s = raw.lowercase()
+        if (current.contains("--print-timeout") && !s.contains("dangerously-skip-permissions")) return RUN_FLAGS_NO_TIMEOUT
+        if (current.contains("--dangerously-skip-permissions")) return ""
+        return current
     }
 
     /** Короткая строка из ответа ipinfo.io: адрес, страна, город и провайдер. */

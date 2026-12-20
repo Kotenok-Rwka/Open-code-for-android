@@ -7037,8 +7037,10 @@ class ChatController(
                     answer = null; convId = null; evError = null; code = -1; timeoutMsg = null
                     var lastPaint = 0L
                     var status = ""
-                    val idleMs = 5 * 60_000L
-                    val totalMs = 15 * 60_000L
+                    // Инструмент может долго молчать (сборка, тесты), поэтому ждём без событий 10 мин;
+                    // agy сам ограничен --print-timeout 10m, а общий предел PocketCode — 16 мин.
+                    val idleMs = 10 * 60_000L
+                    val totalMs = 16 * 60_000L
                     val pb = linuxShell.builder(agCommand(flags), workspace.root).redirectErrorStream(true)
                     val p = pb.start()
                     proc = p
@@ -7095,11 +7097,14 @@ class ChatController(
                         if (item === end) break
                         val line = item as String
                         raw.append(line).append('\n')
+                        // Ограничиваем память, если agy долго сыплет выводом.
+                        if (raw.length > 400_000) raw.delete(0, raw.length - 400_000)
                         lastEventAt = System.currentTimeMillis()
                         val ev = AntigravityCli.parseEvent(line) ?: continue
                         ev.conversationId?.let { convId = it }
                         if (ev.textDelta.isNotEmpty()) {
                             shown.append(ev.textDelta)
+                            if (shown.length > 200_000) shown.delete(0, shown.length - 200_000)
                             status = ""
                             paint()
                         }
@@ -7129,12 +7134,14 @@ class ChatController(
                         val ended = runCatching { p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
                         code = if (ended) runCatching { p.exitValue() }.getOrDefault(0) else { p.destroyForcibly(); -1 }
                     }
-                    if (attempt == 0 && flags.isNotEmpty() && timeoutMsg == null && code != 0 &&
-                        AntigravityCli.unknownRunFlag(raw.toString())) {
-                        attempt++
-                        flags = ""
-                        runCatching { p.destroyForcibly() }
-                        continue
+                    if (timeoutMsg == null && code != 0 && flags.isNotEmpty() && attempt < 2) {
+                        val nextFlags = AntigravityCli.nextRunFlags(flags, raw.toString())
+                        if (nextFlags != flags) {
+                            attempt++
+                            flags = nextFlags
+                            runCatching { p.destroyForcibly() }
+                            continue
+                        }
                     }
                     break
                 }
@@ -7154,15 +7161,28 @@ class ChatController(
                     agConversationId = null
                     persist()
                 }
+                // Заглушку «⏳ думает…» и строку статуса при ошибке убираем; частичный текст ответа оставляем.
+                fun clearPlaceholder() {
+                    val partial = ansi.replace(shown.toString(), "").trim()
+                    val clean = partial.split("\n\n").filterNot { it.trim().startsWith("⏳ Antigravity") }.joinToString("\n\n").trim()
+                    if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
+                        if (clean.isEmpty()) items.removeAt(at) else items[at] = UiItem.Assistant(clean, System.currentTimeMillis())
+                    }
+                }
                 if (timeoutMsg != null) {
                     lastRunFailed = true
+                    clearPlaceholder()
                     val tailOut = ansi.replace((answer ?: shown.toString()).trim(), "").trim().takeLast(1200)
+                    val allErr = listOf(shown.toString(), raw.toString()).joinToString("\n")
+                    val hint = AntigravityCli.verifyHint(allErr) ?: AntigravityCli.regionHint(allErr) ?:
+                        AntigravityCli.clientEligibilityHint(allErr) ?: AntigravityCli.immHint(allErr)
                     items += UiItem.Error(
-                        timeoutMsg + "\n\nЭто не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.\n\nВывод agy:\n" +
+                        timeoutMsg + "\n\n" + (hint ?: "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.") + "\n\nВывод agy:\n" +
                             tailOut.ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200).ifBlank { "(пусто)" } },
                     )
                 } else if (AntigravityCli.runFailed(body, code, evError)) {
                     lastRunFailed = true
+                    clearPlaceholder()
                     val shownErr = (body.ifBlank { evError.orEmpty() }).takeLast(1200)
                         .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
                         .ifBlank { "(пусто)" }
@@ -7214,9 +7234,21 @@ class ChatController(
                     items[at] = UiItem.Assistant(Secrets.mask(body), System.currentTimeMillis())
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
+                // «Стоп»: процесс уже убивается в finally, а заглушку «⏳ думает…» помечаем остановленной.
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
+                        val cur = (items[at] as UiItem.Assistant).text.trim()
+                        val body = cur.split("\n\n").filterNot { it.trim().startsWith("⏳ Antigravity") }.joinToString("\n\n").trim()
+                        items[at] = UiItem.Assistant((if (body.isNotEmpty()) body + "\n\n" else "") + "⏹ Остановлено.", System.currentTimeMillis())
+                    }
+                }
                 throw e
             } catch (e: Throwable) {
                 lastRunFailed = true
+                if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
+                    val cur = (items[at] as UiItem.Assistant).text.trim()
+                    if (cur.split("\n\n").all { it.trim().startsWith("⏳ Antigravity") }) items.removeAt(at)
+                }
                 items += UiItem.Error("Не удалось запустить Antigravity: ${e.message ?: e}")
             } finally {
                 proc?.destroyForcibly()

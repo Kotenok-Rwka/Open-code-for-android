@@ -255,6 +255,12 @@ class AntigravityModelsTest {
         assertTrue(AntigravityCli.unknownRunFlag("flag provided but not defined: -print-timeout"))
         assertTrue(AntigravityCli.unknownRunFlag("unknown flag --dangerously-skip-permissions"))
         assertEquals(false, AntigravityCli.unknownRunFlag("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"))
+        // Старый agy: убираем только тот флаг, который он не знает.
+        assertEquals(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "flag provided but not defined: -print-timeout"))
+        assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, "unknown flag: --dangerously-skip-permissions"))
+        assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "unknown flag: --dangerously-skip-permissions"))
+        assertEquals(AntigravityCli.RUN_FLAGS, AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "network error"))
+        assertEquals("", AntigravityCli.nextRunFlags("", "flag provided but not defined: -print-timeout"))
     }
 
     @Test
