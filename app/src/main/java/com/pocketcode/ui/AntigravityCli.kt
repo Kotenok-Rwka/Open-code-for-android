@@ -252,6 +252,13 @@ fi
         }
     }
 
+    /**
+     * Запрос agy неудачен: пустой ответ, ненулевой код или result со статусом не SUCCESS
+     * (даже если текст ошибки лежит в response и пришёл код 0).
+     */
+    fun runFailed(body: String, code: Int, eventError: String?): Boolean =
+        body.isBlank() || code != 0 || !eventError.isNullOrBlank()
+
     /** Строка прогресса под текстом ответа: что agy делает прямо сейчас (один шаг, а не весь лог). */
     fun progressLine(toolName: String, toolDetail: String): String {
         val name = toolName.trim().ifBlank { "инструмент" }

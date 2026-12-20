@@ -234,6 +234,21 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun nonSuccessResultWithErrorTextInResponseGoesToErrorBranch() {
+        // Статус не SUCCESS, текст ошибки в response, код выхода 0: это ошибка, а не ответ.
+        val ev = AntigravityCli.parseEvent("""{"event":"result","result":{"status":"ERROR","response":"PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"}}""")!!
+        assertTrue(ev.done)
+        assertEquals("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION", ev.error)
+        assertTrue(AntigravityCli.runFailed(ev.answer.orEmpty(), 0, ev.error))
+        assertEquals(AntigravityCli.REGION_HINT, AntigravityCli.regionHint(ev.answer.orEmpty()))
+        // Обычный успешный ответ и пустой ответ без ошибки.
+        val ok = AntigravityCli.parseEvent("""{"event":"result","result":{"status":"SUCCESS","response":"Готово"}}""")!!
+        assertEquals(false, AntigravityCli.runFailed(ok.answer.orEmpty(), 0, ok.error))
+        assertEquals(true, AntigravityCli.runFailed("", 0, null))
+        assertEquals(true, AntigravityCli.runFailed("Готово", 1, null))
+    }
+
+    @Test
     fun runFlagsAutoApproveToolsAndFallbackForOldAgy() {
         assertTrue(AntigravityCli.RUN_FLAGS.contains("--dangerously-skip-permissions"))
         assertTrue(AntigravityCli.RUN_FLAGS.contains("--print-timeout"))

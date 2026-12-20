@@ -7161,7 +7161,7 @@ class ChatController(
                         timeoutMsg + "\n\nЭто не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.\n\nВывод agy:\n" +
                             tailOut.ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200).ifBlank { "(пусто)" } },
                     )
-                } else if (body.isBlank() || code != 0) {
+                } else if (AntigravityCli.runFailed(body, code, evError)) {
                     lastRunFailed = true
                     val shownErr = (body.ifBlank { evError.orEmpty() }).takeLast(1200)
                         .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
