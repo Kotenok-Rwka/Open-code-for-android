@@ -121,6 +121,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AssistChip(onClick = { agWarn = true }, label = { Text("Установить Antigravity (бета)") })
                             AssistChip(onClick = { vm.agPatch() }, label = { Text("Antigravity: патч Unlocker") })
+                            AssistChip(onClick = { vm.termRun(AntigravityCli.checkCommand(), 180) }, label = { Text("Antigravity: проверка") })
                             AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version", 120) }, label = { Text("Версия agy") })
                             AssistChip(onClick = { vm.agLogin() }, label = { Text("Antigravity: войти") })
                             AssistChip(onClick = { vm.termRun(AntigravityCli.logoutCommand(), 120) }, label = { Text("Antigravity: выйти") })

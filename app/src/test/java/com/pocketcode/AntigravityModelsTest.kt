@@ -66,6 +66,25 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun distinguishesClientEligibilityFromServerRegion() {
+        val client = "Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location."
+        assertEquals(AntigravityCli.CLIENT_HINT, AntigravityCli.clientEligibilityHint(client))
+        assertEquals(null, AntigravityCli.regionHint(client))
+        assertTrue(AntigravityCli.clientEligibilityHint("server_oauth.go:133] Account ineligible: Your current account is not eligible for Antigravity") != null)
+        val server = "PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION message: Your current account is not eligible for Gemini Code Assist for individuals because it is not currently available in your location."
+        assertEquals(null, AntigravityCli.clientEligibilityHint(server))
+        assertEquals(AntigravityCli.REGION_HINT, AntigravityCli.regionHint(server))
+    }
+
+    @Test
+    fun checkCommandShowsPatchProxyAndIp() {
+        val cmd = AntigravityCli.checkCommand()
+        assertTrue(cmd.contains("inexigible") && cmd.contains("ipinfo.io"))
+        assertTrue(cmd.contains("curl -4") && cmd.contains("curl -6"))
+        assertTrue(!cmd.contains("§"))
+    }
+
+    @Test
     fun regionNoteNamesEveryCheck() {
         val note = AntigravityCli.REGION_NOTE
         assertTrue(note.contains("policies.google.com/terms"))

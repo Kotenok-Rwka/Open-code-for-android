@@ -4640,32 +4640,58 @@ class ChatController(
     }
 
     /**
-     * Настоящий бинарник agy внутри Linux: обёртка в /usr/local/bin/agy зовёт /usr/local/libexec/agy.
-     * Если agy ставили вручную официальным установщиком (без кнопки PocketCode), патчим ~/.local/bin/agy.
+     * Настоящие бинарники agy внутри Linux: ~/.local/bin/agy идёт первым в PATH, затем /usr/local/libexec/agy.
+     * Обёртка PocketCode в /usr/local/bin/agy зовёт /usr/local/libexec/agy; если agy обновился сам или
+     * поставлен вручную, в ~/.local/bin/agy лежит новый бинарник — его тоже надо патчить, иначе он запустится без патча.
      */
-    private fun agRealFile(): File? {
-        if (!linuxActive) return null
-        File(linuxEnv.rootfs, "usr/local/libexec/agy").takeIf { it.isFile }?.let { return it }
-        val manual = File(linuxEnv.rootfs, "root/.local/bin/agy")
-        if (!manual.isFile) return null
-        val head = runCatching {
-            manual.inputStream().use { ins -> val b = ByteArray(2048); val n = ins.read(b); String(b, 0, maxOf(n, 0), Charsets.ISO_8859_1) }
-        }.getOrDefault("")
-        return manual.takeIf { !head.contains("PocketCode wrapper") }
+    private fun agRealFiles(): List<File> {
+        if (!linuxActive) return emptyList()
+        val out = LinkedHashSet<File>()
+        for (rel in listOf("root/.local/bin/agy", "usr/local/libexec/agy")) {
+            val f = File(linuxEnv.rootfs, rel)
+            if (!f.isFile) continue
+            val head = runCatching {
+                f.inputStream().use { ins -> val b = ByteArray(2048); val n = ins.read(b); String(b, 0, maxOf(n, 0), Charsets.ISO_8859_1) }
+            }.getOrDefault("")
+            if (head.contains("PocketCode wrapper")) continue
+            out += runCatching { f.canonicalFile }.getOrDefault(f)
+        }
+        return out.toList()
     }
 
     /**
-     * Применяет патч AI Unlocker к agy, если он ещё не применён или agy обновился
+     * Применяет патч AI Unlocker ко всем файлам agy, если патч ещё не применён или agy обновился
      * (файл новее отметки /usr/local/libexec/agy-unlocker.stamp). Возвращает null, если
      * agy не установлен или патч уже свежий и force = false.
      */
     private fun agEnsurePatch(force: Boolean = false): AgUnlocker.Result? {
-        val bin = agRealFile() ?: return null
+        val bins = agRealFiles()
+        if (bins.isEmpty()) return null
         val stamp = File(linuxEnv.rootfs, "usr/local/libexec/agy-unlocker.stamp")
-        if (!force && stamp.isFile && stamp.lastModified() >= bin.lastModified()) return null
-        val res = AgUnlocker.patchFile(bin)
-        if (res !is AgUnlocker.Result.Failed) runCatching { stamp.writeText("AI Unlocker patch: ineligible -> inexigible\n") }
-        return res
+        val newest = bins.maxOf { it.lastModified() }
+        if (!force && stamp.isFile && stamp.lastModified() >= newest) return null
+        var patched = 0
+        var already = 0
+        var missing = 0
+        var failed: AgUnlocker.Result.Failed? = null
+        val done = ArrayList<String>()
+        for (bin in bins) {
+            when (val res = AgUnlocker.patchFile(bin)) {
+                is AgUnlocker.Result.Patched -> { patched += res.count; done += bin.path }
+                is AgUnlocker.Result.AlreadyPatched -> { already++; done += bin.path }
+                is AgUnlocker.Result.SignatureMissing -> missing++
+                is AgUnlocker.Result.Failed -> if (failed == null) failed = res
+            }
+        }
+        failed?.let { return it }
+        val result: AgUnlocker.Result = when {
+            patched > 0 -> AgUnlocker.Result.Patched(patched)
+            missing > 0 -> AgUnlocker.Result.SignatureMissing
+            already > 0 -> AgUnlocker.Result.AlreadyPatched
+            else -> return null
+        }
+        runCatching { stamp.writeText("AI Unlocker patch: ineligible -> inexigible\n" + done.joinToString("\n")) }
+        return result
     }
 
     /** Установка Antigravity CLI в Терминале (из диалога режима). После установки ставит патч AI Unlocker. */
@@ -7050,7 +7076,11 @@ class ChatController(
                     val allErr = listOf(body, evError.orEmpty(), raw.toString()).joinToString("\n")
                     val verify = AntigravityCli.verifyHint(allErr)
                     val region = AntigravityCli.regionHint(allErr)
+                    val clientElig = AntigravityCli.clientEligibilityHint(allErr)
                     val imm = AntigravityCli.immHint(allErr)
+                    val proxyNote = if (netProxy.isNotBlank()) "\n\n⚠ В «Настройки OpenCode → HTTP-прокси» задан прокси " +
+                        netProxy.replace(Regex("//[^@/]*@"), "//***@") +
+                        ": он используется и для agy вместо VPN. Если прокси не в поддерживаемой стране, очисти поле." else ""
                     var verifyLink = ""
                     if (verify != null) {
                         verifyLink = AntigravityCli.validationUrl(allErr)
@@ -7065,7 +7095,9 @@ class ChatController(
                                 (if (verifyLink.isNotBlank()) "\n\nСсылка для подтверждения:\n" + verifyLink
                                 else "\n\nСсылка не нашлась в выводе и логе agy. Нажми в Терминале «Antigravity: войти» — agy покажет ссылку проверки.") +
                                 "\n\nВывод agy:\n" + shownErr
-                            region != null -> "Antigravity не пускает из твоего региона (403 UNSUPPORTED_LOCATION).\n\n" + region +
+                            region != null -> "Antigravity не пускает из твоего региона (ошибка сервера Google).\n\n" + region + proxyNote +
+                                "\n\nВывод agy:\n" + shownErr
+                            clientElig != null -> "Antigravity: agy отказал по своей клиентской проверке («not eligible … not available in your location»). Это не ответ сервера, поэтому VPN и регион аккаунта ни при чём: патч AI Unlocker не действует на запускаемый файл agy.\n\n" + clientElig + proxyNote +
                                 "\n\nВывод agy:\n" + shownErr
                             imm != null -> "agy не запускается на этом процессоре (Illegal instruction).\n\n" + imm +
                                 "\n\nВывод:\n" + shownErr

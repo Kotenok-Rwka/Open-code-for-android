@@ -34,7 +34,7 @@ object AntigravityCli {
 
         Официальный установщик — это bash-скрипт. На Alpine bash часто нет, поэтому установщик ставит его сам. Если agy падает с «Illegal instruction», у процессора нет инструкций ARMv8.1 (LSE): установщик PocketCode поставит эмулятор qemu-aarch64 и запустит agy через него (медленнее). Если это не помогло — эта сборка на телефоне не работает, это бета.
 
-        После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Серверную ошибку региона это не убирает — по-прежнему нужен VPN или свой прокси.
+        После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка».
     """.trimIndent()
 
     /**
@@ -46,8 +46,9 @@ object AntigravityCli {
         • страна аккаунта — страна в условиях Google: policies.google.com/terms;
         • страна платёжного профиля — pay.google.com;
         • возраст 18+ — myaccount.google.com/age-verification;
-        • IP-адрес, с которого идёт запрос: нужен VPN с выходом в поддерживаемой стране.
-        Если аккаунт в Германии, а ошибка осталась, — проверь страну в условиях Google и в pay.google.com, потом выйди из аккаунта и войди снова.
+        • IP-адрес, с которого идёт запрос: нужен VPN с выходом в поддерживаемой стране (Google смотрит и IPv4, и IPv6);
+        • если в настройках OpenCode указан HTTP-прокси, agy идёт через него, а не через VPN.
+        Если аккаунт в Германии, а ошибка осталась, — проверь страну в условиях Google и в pay.google.com, потом выйди из аккаунта и войди снова. Терминал → «Antigravity: проверка» покажет, применён ли патч и какой IP видит сеть.
     """.trimIndent()
 
     /** Почему Google не пускает из региона и что проверить. Используется в ошибках и подсказках. */
@@ -56,14 +57,26 @@ object AntigravityCli {
         1) страна аккаунта: страна в условиях Google (policies.google.com/terms), страна платёжного профиля (pay.google.com) и возраст 18+ (myaccount.google.com/age-verification);
         2) IP-адрес, с которого идёт запрос: страну выхода смотрят и при входе, и при каждом запросе.
 
-        Если аккаунт зарегистрирован в Германии, а ошибка осталась, причина почти всегда одна из двух: страна в условиях Google или в платёжном профиле всё ещё Россия, либо запрос уходит не через VPN (или VPN с адресом дата-центра, который Google считает прокси). Что сделать:
-        • включи VPN с выходом в поддерживаемой стране (Германия подходит) и проверь свой IP;
+        Патч AI Unlocker эту ошибку не снимает: он убирает только клиентскую проверку agy. У патча нет настроек, и он не меняет регион.
+        Если аккаунт зарегистрирован в Германии, а ошибка осталась, проверь по порядку:
+        • в «Настройки OpenCode → HTTP-прокси» пусто? Если там указан прокси, agy (как и остальные программы в Linux) идёт через него вместо VPN. Прокси должен быть в поддерживаемой стране, иначе очисти поле;
+        • включи VPN с выходом в поддерживаемой стране и проверь IP: Терминал → «Antigravity: проверка» покажет IPv4 и IPv6. Если IPv4 и IPv6 из разных стран, Google может увидеть IPv6 из неподдерживаемой страны;
+        • Google часто считает адреса VPN и дата-центров неподдерживаемыми, даже если сайты показывают нужную страну. Тогда попробуй другой VPN (с домашним, а не серверным адресом) или мобильный интернет;
         • открой policies.google.com/terms — какая там страна; если не та, отправь форму смены страны: policies.google.com/country-association-form;
         • открой pay.google.com — страна платёжного профиля тоже должна быть поддерживаемой;
         • выйди из аккаунта (Терминал → «Antigravity: выйти» или модель → «Выйти из аккаунта») и войди снова;
         • после смены страны Google может пускать не сразу, а через несколько дней.
+    """.trimIndent()
 
-        Если страна аккаунта и IP подходят, а ошибка остаётся — попробуй другой VPN или мобильный интернет.
+    /** Клиентская проверка agy: патч AI Unlocker не действует на запускаемый файл (agy обновился или в PATH другой файл). */
+    val CLIENT_HINT = """
+        Это клиентская проверка agy («Eligibility check failed… not currently available in your location»): agy отказал сам, ещё до запроса к Google. Дело не в VPN и не в регионе аккаунта — не действует патч AI Unlocker на тот файл agy, который сейчас запускается (agy обновился или в PATH лежит другой файл).
+
+        Что сделать:
+        • Терминал → «Antigravity: проверка» — там видно, к какому файлу agy применён патч;
+        • Терминал → «Antigravity: патч Unlocker» — применить патч заново;
+        • затем выйди («Antigravity: выйти») и войди снова («Antigravity: войти»).
+        Если проверка пишет «сигнатура патча не найдена», значит Google поменял проверку в новой версии agy.
     """.trimIndent()
 
     /** Текст ошибки про проверку аккаунта Google (403 VALIDATION_REQUIRED / Verification Required). */
@@ -90,6 +103,9 @@ object AntigravityCli {
 
     /** Выход из аккаунта Antigravity и очистка сохранённых ключей. */
     fun logoutCommand(): String = "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy logout"
+
+    /** Команда для Терминала: какой agy запускается, применён ли патч, какой прокси и IP выхода. */
+    fun checkCommand(): String = CHECK_SCRIPT.replace('§', '$')
 
     /** Одно событие потока `agy --output-format stream-json`. */
     data class Event(
@@ -157,13 +173,24 @@ object AntigravityCli {
         return m.value.trimEnd('.', ',', ';', ')', ']', '}')
     }
 
-    /** Текст ошибки про регион/страну: возвращает объяснение или null, если это не она. */
+    /** Клиентский отказ agy по проверке доступности аккаунта: возвращает объяснение или null. */
+    fun clientEligibilityHint(output: String): String? {
+        val s = output.lowercase()
+        val hit = s.contains("eligibility check failed") || s.contains("not eligible for antigravity") ||
+            s.contains("account ineligible") || (s.contains("server_oauth.go") && s.contains("ineligible"))
+        return if (hit) CLIENT_HINT else null
+    }
+
+    /** Текст серверной ошибки про регион/страну: возвращает объяснение или null, если это не она. */
     fun regionHint(output: String): String? {
         val s = output.lowercase()
-        val hit = s.contains("unsupported_location") || s.contains("location_not_eligible") ||
-            s.contains("not currently available in your location") || s.contains("user location is not supported") ||
+        val server = s.contains("unsupported_location") || s.contains("location_not_eligible") ||
+            s.contains("user location is not supported") || s.contains("detected location") ||
             s.contains("not available in your country") || s.contains("not supported in your country")
-        return if (hit) REGION_HINT else null
+        val generic = s.contains("not currently available in your location")
+        val client = s.contains("eligibility check failed") || s.contains("not eligible for antigravity") ||
+            s.contains("account ineligible") || s.contains("server_oauth.go")
+        return if (server || (generic && !client)) REGION_HINT else null
     }
 
     /** Ссылка проверки аккаунта, если ошибка про неё; null для остальных ошибок. */
@@ -288,6 +315,42 @@ object AntigravityCli {
     }
 
     // Знак § вместо $, чтобы не экранировать каждую строку скрипта.
+    private val CHECK_SCRIPT = """
+echo "=== Antigravity: проверка ==="
+export PATH="§HOME/.local/bin:/usr/local/bin:§PATH"
+echo "--- agy ---"
+command -v agy 2>/dev/null || echo "agy не найден в PATH"
+agy --version 2>&1 | head -n 2
+for F in /usr/local/libexec/agy "§HOME/.local/bin/agy"; do
+  [ -f "§F" ] || continue
+  if grep -q "PocketCode wrapper" "§F" 2>/dev/null; then
+    echo "§F: обёртка PocketCode"
+    continue
+  fi
+  if LC_ALL=C grep -q "inexigible" "§F" 2>/dev/null; then P="патч применён (inexigible)"
+  elif LC_ALL=C grep -q "ineligible" "§F" 2>/dev/null; then P="патч НЕ применён (ineligible)"
+  else P="сигнатура патча не найдена (новая версия agy?)"; fi
+  echo "§F: §P, размер §(wc -c < "§F" | tr -d ' ') байт"
+done
+echo "--- вход ---"
+agy login --status 2>&1 | head -n 3
+echo "--- прокси и IP ---"
+if [ -n "§HTTPS_PROXY§HTTP_PROXY§https_proxy§http_proxy" ]; then
+  echo "Прокси задан: §(printf '%s' "§HTTPS_PROXY" | sed 's#//[^@/]*@#//***@#') (прокси используется вместо VPN)"
+  echo "Если прокси не в поддерживаемой стране — очисти «HTTP-прокси» в Настройках OpenCode."
+else
+  echo "Прокси в окружении нет: agy идёт через VPN или обычную сеть."
+fi
+if command -v curl >/dev/null 2>&1; then
+  echo -n "IPv4: "; curl -4 -fsS --max-time 12 https://ipinfo.io/json 2>&1 | tr -d '\n' | cut -c1-300; echo
+  echo -n "IPv6: "; curl -6 -fsS --max-time 12 https://ipinfo.io/json 2>&1 | tr -d '\n' | cut -c1-300; echo
+else
+  echo "curl не установлен: IP не проверить."
+fi
+echo "Если IPv4 и IPv6 в разных странах, Google может увидеть IPv6 из неподдерживаемой страны."
+echo "Если патч применён, а ошибка про регион осталась — это серверная проверка Google: патч её не снимает."
+""".trimIndent()
+
     private val SCRIPT = """
 echo "=== Google Antigravity CLI (бета): установка ==="
 LINK=/usr/local/bin
