@@ -85,6 +85,22 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun regionReportShowsIpCountryForIpv4AndIpv6() {
+        val v4 = """{"ip":"203.0.113.5","city":"Frankfurt","region":"Hesse","country":"DE","org":"AS64500 Hosting"}"""
+        val v6 = """{"ip":"2001:db8::1","city":"Moscow","region":"Moscow","country":"RU","org":"AS64501 ISP"}"""
+        assertTrue(AntigravityCli.parseIpInfo(v4)!!.contains("203.0.113.5"))
+        assertTrue(AntigravityCli.parseIpInfo(v4)!!.contains("(DE)"))
+        assertTrue(AntigravityCli.parseIpInfo(v4)!!.contains("Frankfurt"))
+        val cmd = AntigravityCli.ipCommand()
+        assertTrue(cmd.contains("curl -4") && cmd.contains("curl -6") && cmd.contains("@@IPv4"))
+        val report = AntigravityCli.ipReport("@@IPv4\n$v4\n@@IPv6\n$v6\n")
+        assertTrue(report.contains("IPv4: 203.0.113.5") && report.contains("(DE)"))
+        assertTrue(report.contains("IPv6: 2001:db8::1") && report.contains("(RU)"))
+        val failed = AntigravityCli.ipReport("@@IPv4\ncurl: (7) Failed to connect\n@@IPv6\n")
+        assertTrue(failed.contains("curl: (7)") && failed.contains("не удалось проверить"))
+    }
+
+    @Test
     fun regionNoteNamesEveryCheck() {
         val note = AntigravityCli.REGION_NOTE
         assertTrue(note.contains("policies.google.com/terms"))

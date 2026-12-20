@@ -7081,6 +7081,13 @@ class ChatController(
                     val proxyNote = if (netProxy.isNotBlank()) "\n\n⚠ В «Настройки OpenCode → HTTP-прокси» задан прокси " +
                         netProxy.replace(Regex("//[^@/]*@"), "//***@") +
                         ": он используется и для agy вместо VPN. Если прокси не в поддерживаемой стране, очисти поле." else ""
+                    // При ошибке региона сразу показываем IP выхода IPv4/IPv6 и страну, как в «Antigravity: проверка».
+                    val ipInfo = if (region != null) {
+                        val out = withContext(Dispatchers.IO) {
+                            runCatching { linuxShell.run(proxyEnv() + AntigravityCli.ipCommand(), workspace.root, 30) }.getOrNull().orEmpty()
+                        }
+                        AntigravityCli.ipReport(out)
+                    } else ""
                     var verifyLink = ""
                     if (verify != null) {
                         verifyLink = AntigravityCli.validationUrl(allErr)
@@ -7096,6 +7103,7 @@ class ChatController(
                                 else "\n\nСсылка не нашлась в выводе и логе agy. Нажми в Терминале «Antigravity: войти» — agy покажет ссылку проверки.") +
                                 "\n\nВывод agy:\n" + shownErr
                             region != null -> "Antigravity не пускает из твоего региона (ошибка сервера Google).\n\n" + region + proxyNote +
+                                "\n\n" + ipInfo +
                                 "\n\nВывод agy:\n" + shownErr
                             clientElig != null -> "Antigravity: agy отказал по своей клиентской проверке («not eligible … not available in your location»). Это не ответ сервера, поэтому VPN и регион аккаунта ни при чём: патч AI Unlocker не действует на запускаемый файл agy.\n\n" + clientElig + proxyNote +
                                 "\n\nВывод agy:\n" + shownErr

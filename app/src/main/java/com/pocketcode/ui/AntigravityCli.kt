@@ -107,6 +107,59 @@ object AntigravityCli {
     /** Команда для Терминала: какой agy запускается, применён ли патч, какой прокси и IP выхода. */
     fun checkCommand(): String = CHECK_SCRIPT.replace('§', '$')
 
+    /** Команда для чата: получить IPv4 и IPv6 с ipinfo.io, чтобы показать страну при ошибке региона. */
+    fun ipCommand(): String = IP_SCRIPT.replace('§', '$')
+
+    /** Короткая строка из ответа ipinfo.io: адрес, страна, город и провайдер. */
+    fun parseIpInfo(raw: String): String? {
+        val t = raw.trim()
+        if (t.isEmpty()) return null
+        val o = runCatching { org.json.JSONObject(t) }.getOrNull()
+            ?: return t.lineSequence().firstOrNull()?.trim()?.take(160)?.ifBlank { null }
+        val ip = o.optString("ip").trim()
+        if (ip.isEmpty()) return null
+        val cc = o.optString("country").trim()
+        val country = if (cc.isNotEmpty()) {
+            runCatching {
+                val name = java.util.Locale("", cc).getDisplayCountry(java.util.Locale("ru"))
+                if (name.isNotBlank() && !name.equals(cc, ignoreCase = true)) "$name ($cc)" else cc
+            }.getOrNull() ?: cc
+        } else ""
+        val city = o.optString("city").trim()
+        val region = o.optString("region").trim()
+        val place = listOf(city, region).filter { it.isNotEmpty() }.distinct().joinToString(", ")
+        val org = o.optString("org").trim()
+        return listOf(ip, country, place, org).filter { it.isNotEmpty() }.joinToString(" — ")
+    }
+
+    /** Отчёт об IP выхода по выводу ipCommand(): IPv4 и IPv6 со страной, как в кнопке проверки. */
+    fun ipReport(output: String): String {
+        val lines = output.lines()
+        fun section(tag: String): String {
+            val i = lines.indexOfFirst { it.trim() == tag }
+            if (i < 0) return "не проверено"
+            val body = lines.drop(i + 1).takeWhile { !it.startsWith("@@") }.joinToString("\n").trim()
+            return parseIpInfo(body) ?: "не удалось проверить"
+        }
+        return "IP выхода сейчас (так видит сеть):\nIPv4: " + section("@@IPv4") + "\nIPv6: " + section("@@IPv6") +
+            "\nЕсли IPv4 и IPv6 из разных стран или не из поддерживаемой страны — Google видит этот адрес."
+    }
+
+    private val IP_SCRIPT = """
+echo "@@IPv4"
+if command -v curl >/dev/null 2>&1; then
+  curl -4 -fsS --max-time 8 https://ipinfo.io/json 2>&1 | tr -d '\n' | cut -c1-400; echo
+else
+  echo "curl не установлен"
+fi
+echo "@@IPv6"
+if command -v curl >/dev/null 2>&1; then
+  curl -6 -fsS --max-time 8 https://ipinfo.io/json 2>&1 | tr -d '\n' | cut -c1-400; echo
+else
+  echo "curl не установлен"
+fi
+""".trimIndent()
+
     /** Одно событие потока `agy --output-format stream-json`. */
     data class Event(
         val conversationId: String? = null,
