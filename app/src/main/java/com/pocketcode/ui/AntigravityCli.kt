@@ -309,13 +309,14 @@ fi
         return m.value.trimEnd('.', ',', ';', ')', ']', '}')
     }
 
-    /** Клиентский отказ agy по проверке доступности аккаунта: возвращает объяснение или null. */
-    fun clientEligibilityHint(output: String): String? {
-        val s = output.lowercase()
-        val hit = s.contains("eligibility check failed") || s.contains("not eligible for antigravity") ||
+    /** Признак клиентского отказа agy по проверке доступности аккаунта (не серверной ошибки региона). */
+    private fun clientRejected(s: String): Boolean =
+        s.contains("eligibility check failed") || s.contains("not eligible for antigravity") ||
             s.contains("account ineligible") || (s.contains("server_oauth.go") && s.contains("ineligible"))
-        return if (hit) CLIENT_HINT else null
-    }
+
+    /** Клиентский отказ agy по проверке доступности аккаунта: возвращает объяснение или null. */
+    fun clientEligibilityHint(output: String): String? =
+        if (clientRejected(output.lowercase())) CLIENT_HINT else null
 
     /** Текст серверной ошибки про регион/страну: возвращает объяснение или null, если это не она. */
     fun regionHint(output: String): String? {
@@ -324,8 +325,7 @@ fi
             s.contains("user location is not supported") || s.contains("detected location") ||
             s.contains("not available in your country") || s.contains("not supported in your country")
         val generic = s.contains("not currently available in your location")
-        val client = s.contains("eligibility check failed") || s.contains("not eligible for antigravity") ||
-            s.contains("account ineligible") || s.contains("server_oauth.go")
+        val client = clientRejected(s) || s.contains("server_oauth.go")
         return if (server || (generic && !client)) REGION_HINT else null
     }
 

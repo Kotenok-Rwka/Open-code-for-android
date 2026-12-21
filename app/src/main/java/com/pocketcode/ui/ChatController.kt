@@ -4808,6 +4808,13 @@ class ChatController(
 
     private val ansi = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
 
+    /** Заглушка Antigravity, пока agy не прислал текст ответа. */
+    private val agWait = "⏳ Antigravity (бета) думает… Первый ответ может идти минуту."
+
+    /** Убирает из текста пузыря строки заглушки «⏳ Antigravity…» и статуса. */
+    private fun agClean(text: String): String =
+        text.trim().split("\n\n").filterNot { it.trim().startsWith("⏳ Antigravity") }.joinToString("\n\n").trim()
+
     // ---------- упоминания файлов, поиск, правки по блокам, откат к сообщению ----------
     private val noWalk = setOf(".git", "node_modules", "__pycache__", ".gradle", "build", "dist", ".venv", "venv", ".idea", ".cache")
 
@@ -6996,7 +7003,7 @@ class ChatController(
         }
         if (currentId == null) currentId = UUID.randomUUID().toString()
         items += UiItem.User(prompt, 0, System.currentTimeMillis())
-        val reply = UiItem.Assistant("⏳ Antigravity (бета) думает… Первый ответ может идти минуту.", System.currentTimeMillis())
+        val reply = UiItem.Assistant(agWait, System.currentTimeMillis())
         items += reply
         agVerifyUrl = ""
         running = true
@@ -7021,6 +7028,10 @@ class ChatController(
         val myRun = ++runId
         job = scope.launch {
             var proc: Process? = null
+            // Ожидание выхода процесса в фоне: на телефоне это может занять секунды.
+            suspend fun waitExit(p: Process, sec: Long): Boolean = withContext(Dispatchers.IO) {
+                runCatching { p.waitFor(sec, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+            }
             try {
                 withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
                 val raw = StringBuilder()
@@ -7038,7 +7049,7 @@ class ChatController(
                     // Повтор запуска с другими флагами: возвращаем заглушку вместо старого прогресса.
                     if (attempt > 0) withContext(Dispatchers.Main) {
                         if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
-                            items[at] = UiItem.Assistant("⏳ Antigravity (бета) думает… Первый ответ может идти минуту.", System.currentTimeMillis())
+                            items[at] = UiItem.Assistant(agWait, System.currentTimeMillis())
                         }
                     }
                     var lastPaint = 0L
@@ -7076,8 +7087,7 @@ class ChatController(
                         if (now - lastPaint < 700) return
                         lastPaint = now
                         val clean = ansi.replace(shown.toString(), "").trim()
-                        val txt = listOf(clean, status).filter { it.isNotEmpty() }.joinToString("\n\n")
-                            .ifBlank { "⏳ Antigravity (бета) думает… Первый ответ может идти минуту." }
+                        val txt = listOf(clean, status).filter { it.isNotEmpty() }.joinToString("\n\n").ifBlank { agWait }
                         withContext(Dispatchers.Main) {
                             if (at >= 0 && at < items.size) items[at] = UiItem.Assistant(txt)
                         }
@@ -7135,16 +7145,10 @@ class ChatController(
                     reader.interrupt()
                     if (gotResult) {
                         // agy в stream-json может остаться жить после result и ждать ввод: не ждём его.
-                        val ended = withContext(Dispatchers.IO) {
-                            runCatching { p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
-                        }
-                        if (!ended) p.destroyForcibly()
+                        if (!waitExit(p, 2)) p.destroyForcibly()
                         code = 0
                     } else {
-                        val ended = withContext(Dispatchers.IO) {
-                            runCatching { p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
-                        }
-                        code = if (ended) runCatching { p.exitValue() }.getOrDefault(0) else { p.destroyForcibly(); -1 }
+                        code = if (waitExit(p, 5)) runCatching { p.exitValue() }.getOrDefault(0) else { p.destroyForcibly(); -1 }
                     }
                     if (timeoutMsg == null && code != 0 && flags.isNotEmpty() && attempt < 2) {
                         val nextFlags = AntigravityCli.nextRunFlags(flags, raw.toString())
@@ -7175,20 +7179,19 @@ class ChatController(
                 }
                 // Заглушку «⏳ думает…» и строку статуса при ошибке убираем; частичный текст ответа оставляем.
                 fun clearPlaceholder() {
-                    val partial = ansi.replace(shown.toString(), "").trim()
-                    val clean = partial.split("\n\n").filterNot { it.trim().startsWith("⏳ Antigravity") }.joinToString("\n\n").trim()
+                    val clean = agClean(shown.toString())
                     if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
                         if (clean.isEmpty()) items.removeAt(at) else items[at] = UiItem.Assistant(clean, System.currentTimeMillis())
                     }
                 }
-                if (timeoutMsg != null) {
+                if (timeoutMsg != null || AntigravityCli.runFailed(body, code, evError)) {
                     lastRunFailed = true
                     clearPlaceholder()
-                    val tailOut = ansi.replace((answer ?: shown.toString()).trim(), "").trim().takeLast(1200)
-                    val allErr = listOf(shown.toString(), raw.toString()).joinToString("\n")
+                    val allErr = listOf(body, evError.orEmpty(), raw.toString()).joinToString("\n")
                     val verify = AntigravityCli.verifyHint(allErr)
-                    val hint = verify ?: AntigravityCli.regionHint(allErr) ?: AntigravityCli.clientEligibilityHint(allErr) ?:
-                        AntigravityCli.immHint(allErr)
+                    val region = AntigravityCli.regionHint(allErr)
+                    val clientElig = AntigravityCli.clientEligibilityHint(allErr)
+                    val imm = AntigravityCli.immHint(allErr)
                     var verifyLink = ""
                     if (verify != null) {
                         verifyLink = AntigravityCli.validationUrl(allErr)
@@ -7197,45 +7200,29 @@ class ChatController(
                             }.orEmpty()
                         if (verifyLink.isNotBlank()) agVerifyUrl = verifyLink
                     }
-                    items += UiItem.Error(
-                        timeoutMsg + "\n\n" + (hint ?: "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.") +
-                            (if (verifyLink.isNotBlank()) "\n\nСсылка для подтверждения:\n" + verifyLink else "") +
-                            "\n\nВывод agy:\n" +
-                            tailOut.ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200).ifBlank { "(пусто)" } },
-                    )
-                } else if (AntigravityCli.runFailed(body, code, evError)) {
-                    lastRunFailed = true
-                    clearPlaceholder()
+                    val linkNote = if (verifyLink.isNotBlank()) "\n\nСсылка для подтверждения:\n" + verifyLink else ""
+                    val rawTail = ansi.replace(raw.toString(), "").trim().takeLast(1200)
                     val shownErr = (body.ifBlank { evError.orEmpty() }).takeLast(1200)
-                        .ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
+                        .ifBlank { rawTail }
                         .ifBlank { "(пусто)" }
-                    val allErr = listOf(body, evError.orEmpty(), raw.toString()).joinToString("\n")
-                    val verify = AntigravityCli.verifyHint(allErr)
-                    val region = AntigravityCli.regionHint(allErr)
-                    val clientElig = AntigravityCli.clientEligibilityHint(allErr)
-                    val imm = AntigravityCli.immHint(allErr)
-                    val proxyNote = if (netProxy.isNotBlank()) "\n\n⚠ В «Настройки OpenCode → HTTP-прокси» задан прокси " +
-                        netProxy.replace(Regex("//[^@/]*@"), "//***@") +
-                        ": он используется и для agy вместо VPN. Если прокси не в поддерживаемой стране, очисти поле." else ""
-                    // При ошибке региона сразу показываем IP выхода IPv4/IPv6 и страну, как в «Antigravity: проверка».
-                    val ipInfo = if (region != null) {
-                        val out = withContext(Dispatchers.IO) {
-                            runCatching { linuxShell.run(proxyEnv() + AntigravityCli.ipCommand(), workspace.root, 30) }.getOrNull().orEmpty()
-                        }
-                        AntigravityCli.ipReport(out)
-                    } else ""
-                    var verifyLink = ""
-                    if (verify != null) {
-                        verifyLink = AntigravityCli.validationUrl(allErr)
-                            ?: withContext(Dispatchers.IO) {
-                                runCatching { AntigravityCli.verificationUrlFromLogs(File(linuxEnv.rootfs, "root")) }.getOrNull()
-                            }.orEmpty()
-                        agVerifyUrl = verifyLink
-                    }
-                    items += UiItem.Error(
-                        when {
+                    val text = if (timeoutMsg != null) {
+                        timeoutMsg + "\n\n" + (verify ?: region ?: clientElig ?: imm ?:
+                            "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.") +
+                            linkNote + "\n\nВывод agy:\n" + agClean(shown.toString()).takeLast(1200).ifBlank { rawTail.ifBlank { "(пусто)" } }
+                    } else {
+                        val proxyNote = if (netProxy.isNotBlank()) "\n\n⚠ В «Настройки OpenCode → HTTP-прокси» задан прокси " +
+                            netProxy.replace(Regex("//[^@/]*@"), "//***@") +
+                            ": он используется и для agy вместо VPN. Если прокси не в поддерживаемой стране, очисти поле." else ""
+                        // При ошибке региона сразу показываем IP выхода IPv4/IPv6 и страну, как в «Antigravity: проверка».
+                        val ipInfo = if (region != null) {
+                            val out = withContext(Dispatchers.IO) {
+                                runCatching { linuxShell.run(proxyEnv() + AntigravityCli.ipCommand(), workspace.root, 30) }.getOrNull().orEmpty()
+                            }
+                            AntigravityCli.ipReport(out)
+                        } else ""
+                        (when {
                             verify != null -> "Antigravity: Google требует подтвердить аккаунт (Verification Required).\n\n" + verify +
-                                (if (verifyLink.isNotBlank()) "\n\nСсылка для подтверждения:\n" + verifyLink
+                                (if (verifyLink.isNotBlank()) linkNote
                                 else "\n\nСсылка не нашлась в выводе и логе agy. Нажми в Терминале «Antigravity: войти» — agy покажет ссылку проверки.") +
                                 "\n\nВывод agy:\n" + shownErr
                             region != null -> "Antigravity не пускает из твоего региона (ошибка сервера Google).\n\n" + region + proxyNote +
@@ -7250,9 +7237,9 @@ class ChatController(
                                 "2) выполнен вход: Терминал → «Antigravity: войти»; " +
                                 "3) модель из списка доступна твоему аккаунту (на бесплатном плане выбора модели нет); " +
                                 "4) CLI установлен: Терминал → «Установить Antigravity (бета)».\n\nВывод:\n" + shownErr
-                        } +
-                            (if (lostConv) "\n\nБеседа на стороне Antigravity не найдена: следующий запрос начнёт новую." else ""),
-                    )
+                        }) + (if (lostConv) "\n\nБеседа на стороне Antigravity не найдена: следующий запрос начнёт новую." else "")
+                    }
+                    items += UiItem.Error(text)
                 } else if (at >= 0 && at < items.size) {
                     items[at] = UiItem.Assistant(Secrets.mask(body), System.currentTimeMillis())
                 }
@@ -7260,8 +7247,7 @@ class ChatController(
                 // «Стоп»: процесс уже убивается в finally, а заглушку «⏳ думает…» помечаем остановленной.
                 withContext(kotlinx.coroutines.NonCancellable) {
                     if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
-                        val cur = (items[at] as UiItem.Assistant).text.trim()
-                        val body = cur.split("\n\n").filterNot { it.trim().startsWith("⏳ Antigravity") }.joinToString("\n\n").trim()
+                        val body = agClean((items[at] as UiItem.Assistant).text)
                         items[at] = UiItem.Assistant((if (body.isNotEmpty()) body + "\n\n" else "") + "⏹ Остановлено.", System.currentTimeMillis())
                     }
                     // cancelRun() уже сохранил чат до этой пометки — сохраняем ещё раз.
@@ -7270,10 +7256,8 @@ class ChatController(
                 throw e
             } catch (e: Throwable) {
                 lastRunFailed = true
-                if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
-                    val cur = (items[at] as UiItem.Assistant).text.trim()
-                    if (cur.split("\n\n").all { it.trim().startsWith("⏳ Antigravity") }) items.removeAt(at)
-                }
+                if (at >= 0 && at < items.size && items[at] is UiItem.Assistant &&
+                    agClean((items[at] as UiItem.Assistant).text).isEmpty()) items.removeAt(at)
                 items += UiItem.Error("Не удалось запустить Antigravity: ${e.message ?: e}")
             } finally {
                 proc?.destroyForcibly()
