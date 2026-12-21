@@ -7035,6 +7035,12 @@ class ChatController(
                 while (true) {
                     raw.setLength(0); shown.setLength(0)
                     answer = null; convId = null; evError = null; code = -1; timeoutMsg = null
+                    // Повтор запуска с другими флагами: возвращаем заглушку вместо старого прогресса.
+                    if (attempt > 0) withContext(Dispatchers.Main) {
+                        if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
+                            items[at] = UiItem.Assistant("⏳ Antigravity (бета) думает… Первый ответ может идти минуту.", System.currentTimeMillis())
+                        }
+                    }
                     var lastPaint = 0L
                     var status = ""
                     // Инструмент может долго молчать (сборка, тесты), поэтому ждём без событий 10 мин;
@@ -7042,9 +7048,11 @@ class ChatController(
                     val idleMs = 10 * 60_000L
                     val totalMs = 16 * 60_000L
                     val pb = linuxShell.builder(agCommand(flags), workspace.root).redirectErrorStream(true)
-                    val p = pb.start()
+                    // Запуск процесса и ожидание выхода — в фоне: на телефоне это может занять секунды.
+                    val p = withContext(Dispatchers.IO) {
+                        pb.start().also { runCatching { it.outputStream.close() } }
+                    }
                     proc = p
-                    p.outputStream.close()
                     // Вывод читается в отдельном потоке через очередь: так
                     // 1) «Стоп» и таймаут сразу прерывают ожидание, даже если agy молчит;
                     // 2) можно выйти сразу после события result, не дожидаясь выхода agy.
@@ -7127,11 +7135,15 @@ class ChatController(
                     reader.interrupt()
                     if (gotResult) {
                         // agy в stream-json может остаться жить после result и ждать ввод: не ждём его.
-                        val ended = runCatching { p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+                        val ended = withContext(Dispatchers.IO) {
+                            runCatching { p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+                        }
                         if (!ended) p.destroyForcibly()
                         code = 0
                     } else {
-                        val ended = runCatching { p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+                        val ended = withContext(Dispatchers.IO) {
+                            runCatching { p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+                        }
                         code = if (ended) runCatching { p.exitValue() }.getOrDefault(0) else { p.destroyForcibly(); -1 }
                     }
                     if (timeoutMsg == null && code != 0 && flags.isNotEmpty() && attempt < 2) {
@@ -7174,10 +7186,21 @@ class ChatController(
                     clearPlaceholder()
                     val tailOut = ansi.replace((answer ?: shown.toString()).trim(), "").trim().takeLast(1200)
                     val allErr = listOf(shown.toString(), raw.toString()).joinToString("\n")
-                    val hint = AntigravityCli.verifyHint(allErr) ?: AntigravityCli.regionHint(allErr) ?:
-                        AntigravityCli.clientEligibilityHint(allErr) ?: AntigravityCli.immHint(allErr)
+                    val verify = AntigravityCli.verifyHint(allErr)
+                    val hint = verify ?: AntigravityCli.regionHint(allErr) ?: AntigravityCli.clientEligibilityHint(allErr) ?:
+                        AntigravityCli.immHint(allErr)
+                    var verifyLink = ""
+                    if (verify != null) {
+                        verifyLink = AntigravityCli.validationUrl(allErr)
+                            ?: withContext(Dispatchers.IO) {
+                                runCatching { AntigravityCli.verificationUrlFromLogs(File(linuxEnv.rootfs, "root")) }.getOrNull()
+                            }.orEmpty()
+                        if (verifyLink.isNotBlank()) agVerifyUrl = verifyLink
+                    }
                     items += UiItem.Error(
-                        timeoutMsg + "\n\n" + (hint ?: "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.") + "\n\nВывод agy:\n" +
+                        timeoutMsg + "\n\n" + (hint ?: "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.") +
+                            (if (verifyLink.isNotBlank()) "\n\nСсылка для подтверждения:\n" + verifyLink else "") +
+                            "\n\nВывод agy:\n" +
                             tailOut.ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200).ifBlank { "(пусто)" } },
                     )
                 } else if (AntigravityCli.runFailed(body, code, evError)) {
@@ -7222,7 +7245,7 @@ class ChatController(
                                 "\n\nВывод agy:\n" + shownErr
                             imm != null -> "agy не запускается на этом процессоре (Illegal instruction).\n\n" + imm +
                                 "\n\nВывод:\n" + shownErr
-                            else -> "Antigravity завершился с кодом $code.\n\n💡 Это бета-функция. Проверь по порядку: " +
+                            else -> (if (code == 0) "Antigravity завершил запрос без ответа." else "Antigravity завершился с кодом $code.") + "\n\n💡 Это бета-функция. Проверь по порядку: " +
                                 "1) VPN включён, страна выхода поддерживается Google; " +
                                 "2) выполнен вход: Терминал → «Antigravity: войти»; " +
                                 "3) модель из списка доступна твоему аккаунту (на бесплатном плане выбора модели нет); " +
@@ -7241,6 +7264,8 @@ class ChatController(
                         val body = cur.split("\n\n").filterNot { it.trim().startsWith("⏳ Antigravity") }.joinToString("\n\n").trim()
                         items[at] = UiItem.Assistant((if (body.isNotEmpty()) body + "\n\n" else "") + "⏹ Остановлено.", System.currentTimeMillis())
                     }
+                    // cancelRun() уже сохранил чат до этой пометки — сохраняем ещё раз.
+                    persist()
                 }
                 throw e
             } catch (e: Throwable) {

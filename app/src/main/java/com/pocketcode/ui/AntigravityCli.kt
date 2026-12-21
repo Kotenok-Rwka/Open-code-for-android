@@ -123,8 +123,8 @@ object AntigravityCli {
     fun unknownRunFlag(raw: String): Boolean {
         val s = raw.lowercase()
         val flagErr = s.contains("flag provided but not defined") || s.contains("unknown flag") ||
-            s.contains("unknown option") || s.contains("unrecognized flag") || s.contains("no such flag") ||
-            s.contains("flag needs an argument")
+            s.contains("unknown option") || s.contains("unknown argument") || s.contains("unrecognized flag") ||
+            s.contains("invalid flag") || s.contains("no such flag") || s.contains("flag needs an argument")
         return flagErr && (s.contains("print-timeout") || s.contains("dangerously-skip-permissions"))
     }
 

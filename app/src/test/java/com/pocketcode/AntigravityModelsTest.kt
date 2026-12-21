@@ -260,6 +260,7 @@ class AntigravityModelsTest {
         assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, "unknown flag: --dangerously-skip-permissions"))
         assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "unknown flag: --dangerously-skip-permissions"))
         assertEquals(AntigravityCli.RUN_FLAGS, AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "network error"))
+        assertEquals(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "Error: unknown argument --print-timeout"))
         assertEquals("", AntigravityCli.nextRunFlags("", "flag provided but not defined: -print-timeout"))
     }
 
