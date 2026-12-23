@@ -2517,7 +2517,7 @@ class ChatController(
 
     /** Модели, про которые точно известно, что они умеют видимые размышления. Для остальных — «неизвестно», never «нет» без проверки. */
     private val reasoningKnownModels = listOf(
-        "claude-sonnet", "claude-opus", "o1", "o3", "o4", "deepseek-r1", "qwq", "r1",
+        "claude-sonnet", "claude-opus", "gpt-5", "o1", "o3", "o4", "deepseek-v", "deepseek-r1", "deepseek-reasoner", "gemini", "glm-4.5", "glm-5", "qwq", "r1",
     )
     enum class ReasoningSupport { SUPPORTED, UNKNOWN }
     val reasoningSupport: ReasoningSupport
@@ -2533,7 +2533,7 @@ class ChatController(
     val reasoningSupportLabel: String get() = when (reasoningSupport) {
         ReasoningSupport.SUPPORTED ->
             if (reasoningNativeEnabled) "нативный параметр reasoning отправляется провайдеру${if (com.pocketcode.llm.ReasoningSpec(toolsConfig.reasoning, toolsConfig.reasoningDepth, toolsConfig.reasoningVendor).supported(settings.model, settings.baseUrl)) "" else " (поддержка не подтверждена)"}" else "только инструкция в промпте"
-        ReasoningSupport.UNKNOWN -> "любой OpenAI-совместимый провайдер получает reasoning_effort; если модель не умеет — параметр игнорируется"
+        ReasoningSupport.UNKNOWN -> "провайдер не сообщил, умеет ли модель думать. reasoning_effort всё равно отправляется: модель, которая умеет, его применит, остальные его игнорируют"
     }
 
     fun setReasoningFromChat(enabled: Boolean, depth: Int) {

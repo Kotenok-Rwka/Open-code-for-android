@@ -7,14 +7,22 @@ data class ReasoningSpec(
     /** Что именно отправлять: "auto", "openai", "gemini", "deepseek", "off". */
     val vendor: String = "auto",
 ) {
+    private fun isDeepSeek(model: String, baseUrl: String): Boolean =
+        vendor == "deepseek" || model.contains("deepseek", true) || baseUrl.contains("deepseek", true)
+
+    /** R1/reasoner думает всегда, параметр глубины ему не нужен. */
+    private fun alwaysThinks(model: String): Boolean =
+        model.contains("deepseek-r1", true) || model.contains("deepseek-reasoner", true)
+
     /** Поля для тела запроса OpenAI-совместимого endpoint. */
     fun fields(model: String, baseUrl: String): Map<String, Any> {
         if (vendor == "anthropic") return emptyMap() // задаётся отдельно в AnthropicClient
         if (vendor == "off") return emptyMap() // «Выкл»: никакого нативного параметра, только инструкция в промпте
+        val deepseek = isDeepSeek(model, baseUrl)
         if (!enabled) {
             return when {
                 vendor == "gemini" || baseUrl.contains("generativelanguage", true) -> mapOf("thinkingConfig" to mapOf("thinkingBudget" to 0))
-                vendor == "deepseek" || model.contains("deepseek-r1", true) -> emptyMap()
+                alwaysThinks(model) -> emptyMap()
                 else -> mapOf("reasoning_effort" to "none")
             }
         }
@@ -27,7 +35,9 @@ data class ReasoningSpec(
         return when {
             vendor == "gemini" || baseUrl.contains("generativelanguage", true) ->
                 mapOf("thinkingConfig" to mapOf("thinkingBudget" to when (depth) { 0 -> 0; 1 -> 1024; 2 -> 4096; else -> 8192 }))
-            vendor == "deepseek" || model.contains("deepseek-r1", true) -> emptyMap() // модель всегда думает
+            alwaysThinks(model) -> emptyMap() // модель всегда думает
+            // DeepSeek API принимает none/low/high/max; minimal и medium он сам сводит к low и high.
+            deepseek -> mapOf("reasoning_effort" to when (depth) { 0 -> "minimal"; 1 -> "medium"; 2 -> "high"; else -> "max" })
             baseUrl.contains("openai", true) || model.contains("gpt-5", true) || model.contains("o3", true) || model.contains("o4", true) ->
                 mapOf("reasoning_effort" to effort)
             else -> mapOf("reasoning_effort" to effort)
@@ -47,7 +57,9 @@ data class ReasoningSpec(
         vendor == "gemini" || baseUrl.contains("generativelanguage", true) -> true
         model.contains("gpt-5", true) || model.contains("o1", true) || model.contains("o3", true) || model.contains("o4", true) -> true
         model.contains("claude-sonnet", true) || model.contains("claude-opus", true) -> true
-        model.contains("deepseek-r1", true) || model.contains("qwq", true) -> true
+        model.contains("deepseek-v", true) || model.contains("deepseek-r1", true) || model.contains("deepseek-reasoner", true) -> true
+        model.contains("glm-4.5", true) || model.contains("glm-5", true) -> true
+        model.contains("qwq", true) -> true
         else -> false
     }
 }
