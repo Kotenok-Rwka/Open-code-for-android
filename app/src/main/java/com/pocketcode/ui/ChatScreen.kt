@@ -1037,14 +1037,12 @@ fun ChatScreen(
             onDismissRequest = { dlg = "" },
             title = { Text("Глубина размышлений") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(vm.reasoningSupportLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (vm.capabilityInfo.isNotBlank()) Text(vm.capabilityInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                     val enabledTools = ToolRegistry.all.count { ToolRegistry.isEnabled(it.id, vm.toolsConfig) }
                     Text(
-                        "Как включить: размышления и сила — переключателем и ползунком ниже (глубина уходит провайдеру как reasoning_effort). " +
-                            "Зрение — прикрепи картинку кнопкой слева от поля ввода, она уйдёт вместе с вопросом. " +
-                            "Инструменты — включено $enabledTools из ${ToolRegistry.all.size}, модель вызывает их сама; выключенные в запрос не попадают.",
+                        "Зрение — картинка слева от поля ввода. Инструменты — $enabledTools из ${ToolRegistry.all.size}, модель вызывает их сама.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
