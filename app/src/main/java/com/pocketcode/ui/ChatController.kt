@@ -4287,6 +4287,15 @@ class ChatController(
         }
     }
 
+    /** Разбор вывода `opencode export` в пары «роль — текст»: формат 2.x, затем 1.x. Может бросить исключение разбора JSON. */
+    private fun parseOcTexts(raw: String): List<Pair<String?, String>> {
+        val tree = kotlinx.serialization.json.Json.parseToJsonElement(jsonStart(raw))
+        val texts = mutableListOf<Pair<String?, String>>()
+        texts.addAll(OcSessionPick.v2Texts(tree))
+        if (texts.isEmpty()) collectTexts(tree, null, texts)
+        return texts
+    }
+
     private val tokenRe = Regex("\"(role|type)\"\\s*:\\s*\"([^\"]*)\"|\"text\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
 
     /** Запасной разбор: идёт по тексту подряд и берёт строки "text" у частей с "type": "text". */
@@ -4399,11 +4408,7 @@ class ChatController(
                 } else withContext(Dispatchers.Default) {
                     try {
                         if (raw.length > ocParseCap()) throw IllegalStateException("big")
-                        val texts = mutableListOf<Pair<String?, String>>()
-                        val tree = kotlinx.serialization.json.Json.parseToJsonElement(jsonStart(raw))
-                        texts.addAll(OcSessionPick.v2Texts(tree))
-                        if (texts.isEmpty()) collectTexts(tree, null, texts)
-                        texts
+                        parseOcTexts(raw)
                     } catch (e: Throwable) {
                         val t = scanTexts(if (raw.length > ocParseCap() * 3 / 4) raw.takeLast(ocParseCap() * 3 / 4) else raw)
                         if (t.isEmpty()) parseNote = "Не разобрал вывод opencode export (${e.javaClass.simpleName}). Размер ${raw.length} симв."
@@ -6046,13 +6051,8 @@ class ChatController(
         scope.launch {
             val raw = runCatching { ocExport(s.id, 180).text }.getOrDefault("")
             val md = withContext(Dispatchers.Default) {
-                val texts = try {
-                    val l = mutableListOf<Pair<String?, String>>()
-                    collectTexts(kotlinx.serialization.json.Json.parseToJsonElement(jsonStart(raw)), null, l); l
-                } catch (e: Throwable) { scanTexts(raw) }
-                val sb = StringBuilder("# Беседа OpenCode: ${s.title}\n\n")
-                for ((role, t) in texts) sb.append(if (role == "user") "## 🧑 Вы\n\n" else "## 🤖 Модель\n\n").append(t).append("\n\n")
-                Secrets.mask(sb.toString())
+                val texts = try { parseOcTexts(raw).ifEmpty { scanTexts(raw) } } catch (e: Throwable) { scanTexts(raw) }
+                Secrets.mask(OcSessionPick.markdown(s.title, texts))
             }
             val ok = withContext(Dispatchers.IO) { runCatching { app.contentResolver.openOutputStream(uri)?.use { it.write(md.toByteArray()) } }.isSuccess }
             ocSessionsMsg = if (ok) "Беседа сохранена в Markdown." else "Не удалось сохранить файл."

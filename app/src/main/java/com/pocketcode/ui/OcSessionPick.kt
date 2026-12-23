@@ -58,6 +58,13 @@ object OcSessionPick {
         return out
     }
 
+    /** Текст беседы в Markdown: заголовок и пары «роль — текст» (из любого разбора экспорта). */
+    fun markdown(title: String, texts: List<Pair<String?, String>>): String {
+        val sb = StringBuilder("# Беседа OpenCode: $title\n\n")
+        for ((role, t) in texts) sb.append(if (role == "user") "## 🧑 Вы\n\n" else "## 🤖 Модель\n\n").append(t).append("\n\n")
+        return sb.toString()
+    }
+
     /** Ответ OpenCode говорит, что беседы с таким id нет (например, он сбросил свою базу). */
     fun isMissing(out: String): Boolean = missingRx.containsMatchIn(out)
 

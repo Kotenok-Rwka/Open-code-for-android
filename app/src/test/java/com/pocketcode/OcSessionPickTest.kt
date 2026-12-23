@@ -57,6 +57,16 @@ class OcSessionPickTest {
     }
 
     @Test
+    fun markdownShowsUserAndModelFromV2Export() {
+        val raw = """{"messages":[{"type":"user","text":"привет"},{"type":"assistant","content":[{"type":"text","text":"да"},{"type":"tool","name":"read"}]}]}"""
+        val texts = OcSessionPick.v2Texts(kotlinx.serialization.json.Json.parseToJsonElement(raw))
+        val md = OcSessionPick.markdown("Беседа", texts)
+        assertTrue(md.contains("## 🧑 Вы\n\nпривет"))
+        assertTrue(md.contains("## 🤖 Модель\n\nда"))
+        assertTrue(md.contains("## 🤖 Модель\n\n🔧 read"))
+    }
+
+    @Test
     fun detectsMissingSession() {
         assertTrue(OcSessionPick.isMissing("NotFoundError: Session not found: ses_abc"))
         assertTrue(OcSessionPick.isMissing("Error: session ses_abc not found"))
