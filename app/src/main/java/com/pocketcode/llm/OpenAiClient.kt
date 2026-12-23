@@ -37,10 +37,15 @@ class OpenAiClient(
         var functionExtra: JsonObject? = null
     }
 
+    /** DeepSeek с tools требует вернуть reasoning_content в истории, иначе отвечает 400. */
+    private val deepseek: Boolean
+        get() = baseUrl.contains("deepseek", true) || model.contains("deepseek", true)
+
     override suspend fun complete(
         system: String,
         messages: List<Message>,
         tools: List<ToolSpec>,
+        onReasoningDelta: (String) -> Unit,
         onTextDelta: (String) -> Unit,
     ): LlmResponse {
         val body = buildJsonObject {
@@ -67,10 +72,12 @@ class OpenAiClient(
                     if (m.role == "assistant") {
                         val text = m.blocks.filterIsInstance<Block.Text>().joinToString("\n") { it.text }
                         val calls = m.blocks.filterIsInstance<Block.ToolUse>()
+                        val thought = m.blocks.filterIsInstance<Block.Thinking>().joinToString("") { it.thinking }
                         if (text.isBlank() && calls.isEmpty()) continue
                         addJsonObject {
                             put("role", "assistant")
                             if (text.isBlank()) put("content", JsonNull) else put("content", text)
+                            if (deepseek && thought.isNotEmpty()) put("reasoning_content", thought)
                             if (calls.isNotEmpty()) {
                                 putJsonArray("tool_calls") {
                                     val extras = ToolCallExtras.forSending(calls, model)
@@ -146,6 +153,7 @@ class OpenAiClient(
         }
 
         val text = StringBuilder()
+        val thought = StringBuilder()
         val calls = TreeMap<Int, CallAcc>()
         var finishReason: String? = null
         var inTok = 0
@@ -178,6 +186,14 @@ class OpenAiClient(
                     onTextDelta(piece)
                 }
             }
+            // DeepSeek шлёт reasoning_content, шлюзы вроде OpenRouter/FlyRouter — reasoning.
+            listOf("reasoning_content", "reasoning")
+                .mapNotNull { (delta[it] as? JsonPrimitive)?.contentOrNull }
+                .firstOrNull { it.isNotEmpty() }
+                ?.let { piece ->
+                    thought.append(piece)
+                    onReasoningDelta(piece)
+                }
             (delta["tool_calls"] as? JsonArray)?.forEach { el ->
                 val tc = el as? JsonObject ?: return@forEach
                 val index = (tc["index"] as? JsonPrimitive)?.intOrNull ?: 0
@@ -192,6 +208,7 @@ class OpenAiClient(
         }
 
         val blocks = mutableListOf<Block>()
+        if (thought.isNotBlank()) blocks += Block.Thinking(thought.toString())
         if (text.isNotBlank()) blocks += Block.Text(text.toString())
         for ((index, c) in calls) {
             if (c.name.isEmpty()) continue

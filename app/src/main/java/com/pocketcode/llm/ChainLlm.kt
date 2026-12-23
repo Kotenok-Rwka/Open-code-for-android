@@ -16,12 +16,13 @@ class ChainLlm(
         system: String,
         messages: List<Message>,
         tools: List<ToolSpec>,
+        onReasoningDelta: (String) -> Unit,
         onTextDelta: (String) -> Unit,
     ): LlmResponse {
         while (true) {
             val i = index
             try {
-                return clients[i].second.complete(system, messages, tools, onTextDelta)
+                return clients[i].second.complete(system, messages, tools, onReasoningDelta, onTextDelta)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -19,6 +19,7 @@ class RoutingLlm(
         system: String,
         messages: List<Message>,
         tools: List<ToolSpec>,
+        onReasoningDelta: (String) -> Unit,
         onTextDelta: (String) -> Unit,
     ): LlmResponse {
         val useCheap = enabled() && isSimpleQuestion(messages)
@@ -29,7 +30,7 @@ class RoutingLlm(
                 onCheap()
             }
         }
-        return (if (useCheap) cheap else main).complete(system, messages, tools, onTextDelta)
+        return (if (useCheap) cheap else main).complete(system, messages, tools, onReasoningDelta, onTextDelta)
     }
 
     companion object {

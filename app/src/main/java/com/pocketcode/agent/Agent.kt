@@ -22,6 +22,9 @@ sealed class AgentEvent {
     /** Очередной кусок текста ответа (потоковый вывод). */
     data class TextDelta(val text: String) : AgentEvent()
 
+    /** Кусок размышлений модели (reasoning). В ответ не входит, показывается в живом статусе. */
+    data class ThinkingDelta(val text: String) : AgentEvent()
+
     /** Текущий ответ модели закончился, следующий текст начнётся в новом блоке. */
     object TextEnd : AgentEvent()
 
@@ -236,7 +239,11 @@ class Agent(
             var attempt = 0
             while (true) {
                 try {
-                    return llm.complete(system, history, specs) { delta -> trySend(AgentEvent.TextDelta(delta)) }
+                    return llm.complete(
+                        system, history, specs,
+                        { delta -> trySend(AgentEvent.ThinkingDelta(delta)) },
+                        { delta -> trySend(AgentEvent.TextDelta(delta)) },
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

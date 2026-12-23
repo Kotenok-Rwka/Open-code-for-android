@@ -66,6 +66,8 @@ interface LlmClient {
         system: String,
         messages: List<Message>,
         tools: List<ToolSpec>,
+        /** Кусок размышлений (reasoning), если провайдер его присылает. В текст ответа не входит. */
+        onReasoningDelta: (String) -> Unit = {},
         onTextDelta: (String) -> Unit,
     ): LlmResponse
 }

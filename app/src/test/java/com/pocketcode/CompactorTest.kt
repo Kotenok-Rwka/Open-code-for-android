@@ -20,6 +20,7 @@ class CompactorTest {
             system: String,
             messages: List<Message>,
             tools: List<ToolSpec>,
+            onReasoningDelta: (String) -> Unit,
             onTextDelta: (String) -> Unit,
         ): LlmResponse = LlmResponse(listOf(Block.Text("ok")), "stop")
     }

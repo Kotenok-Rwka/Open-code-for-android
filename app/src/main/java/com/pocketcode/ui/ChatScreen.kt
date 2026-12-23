@@ -480,9 +480,16 @@ fun ChatScreen(
                 TextButton(onClick = { vm.continueAnswer() }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("➜ Продолжить ответ") }
             }
             if (vm.running) {
+                val thought = vm.liveThought.replace(Regex("\\s+"), " ").trim().takeLast(140)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     ThinkingDots(Modifier.padding(end = 8.dp))
-                    Text("Агент работает…", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                    Text(
+                        if (thought.isEmpty()) "Агент работает…" else "🧠 $thought",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     TextButton(onClick = { confirmStop = true }) { Text("Остановить") }
                 }
             }
@@ -1033,13 +1040,21 @@ fun ChatScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(vm.reasoningSupportLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (vm.capabilityInfo.isNotBlank()) Text(vm.capabilityInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    val enabledTools = ToolRegistry.all.count { ToolRegistry.isEnabled(it.id, vm.toolsConfig) }
+                    Text(
+                        "Как включить: размышления и сила — переключателем и ползунком ниже (глубина уходит провайдеру как reasoning_effort). " +
+                            "Зрение — прикрепи картинку кнопкой слева от поля ввода, она уйдёт вместе с вопросом. " +
+                            "Инструменты — включено $enabledTools из ${ToolRegistry.all.size}, модель вызывает их сама; выключенные в запрос не попадают.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Размышления", modifier = Modifier.weight(1f))
                         Switch(checked = vm.toolsConfig.reasoning, onCheckedChange = { vm.setReasoningFromChat(it, vm.toolsConfig.reasoningDepth) })
                     }
                     if (vm.toolsConfig.reasoning) {
                         Text(if (vm.reasoningNativeEnabled) "✓ На стороне провайдера" else "○ Провайдер не подтверждён — работает как инструкция", style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { dlg = ""; onOpenTools() }) { Text("Настроить модели и плагины →") }
+                        TextButton(onClick = { dlg = ""; onOpenTools() }) { Text("Инструменты и протокол reasoning →") }
                         TextButton(onClick = {
                             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                                 val info = com.pocketcode.llm.ModelCapabilityProbe.probe(

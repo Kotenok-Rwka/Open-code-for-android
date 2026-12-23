@@ -39,6 +39,7 @@ class AnthropicClient(
         system: String,
         messages: List<Message>,
         tools: List<ToolSpec>,
+        onReasoningDelta: (String) -> Unit,
         onTextDelta: (String) -> Unit,
     ): LlmResponse {
         val body = buildJsonObject {
@@ -157,7 +158,13 @@ class AnthropicClient(
                         onTextDelta(initial)
                     }
                     // thinking приходит дельтами, redacted_thinking — готовым блоком с data
-                    if (a.type == "thinking") a.text.append(block["thinking"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    if (a.type == "thinking") {
+                        val t0 = block["thinking"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (t0.isNotEmpty()) {
+                            a.text.append(t0)
+                            onReasoningDelta(t0)
+                        }
+                    }
                     if (a.type == "redacted_thinking") a.redacted = block["data"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     acc[index] = a
                 }
@@ -175,8 +182,13 @@ class AnthropicClient(
                         }
                         "input_json_delta" ->
                             a.json.append(delta["partial_json"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                        "thinking_delta" ->
-                            a.text.append(delta["thinking"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                        "thinking_delta" -> {
+                            val t = delta["thinking"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            if (t.isNotEmpty()) {
+                                a.text.append(t)
+                                onReasoningDelta(t)
+                            }
+                        }
                         "signature_delta" ->
                             a.signature.append(delta["signature"]?.jsonPrimitive?.contentOrNull.orEmpty())
                     }

@@ -53,6 +53,7 @@ fun ToolsScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), Arrangement.spacedBy(6.dp)) {
                 Text("Модель сначала обдумывает задачу и показывает ход мыслей в живом статусе. Можно выключить, чтобы получать ответ быстрее.")
+                Text("Зрение: отдельного тумблера нет — прикрепи картинку кнопкой слева от поля ввода в чате, и она уйдёт модели вместе с вопросом.", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Включить размышления", modifier = Modifier.weight(1f))
                     Switch(checked = c.reasoning, onCheckedChange = { v -> update { it.copy(reasoning = v) } })
@@ -104,7 +105,7 @@ fun ToolsScreen(
                 )
             }
         }
-        SectionHeader("Доступные инструменты", "${ToolRegistry.all.size} инструментов. Отключённые не передаются модели в запросе.")
+        SectionHeader("Доступные инструменты", "${ToolRegistry.all.size} инструментов. Включённые уходят в каждый запрос, и модель вызывает их сама. Отключённые не передаются.")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (listOf("Все") + ToolRegistry.groups()).forEach { g ->
                 FilterChip(selected = group == g, onClick = { group = g }, label = { Text(g) })

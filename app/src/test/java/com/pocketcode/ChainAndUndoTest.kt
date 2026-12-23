@@ -25,6 +25,7 @@ class ChainAndUndoTest {
             system: String,
             messages: List<Message>,
             tools: List<ToolSpec>,
+            onReasoningDelta: (String) -> Unit,
             onTextDelta: (String) -> Unit,
         ): LlmResponse {
             calls++

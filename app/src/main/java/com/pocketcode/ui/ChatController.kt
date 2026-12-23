@@ -7405,6 +7405,10 @@ class ChatController(
     /** Простая телеметрия текущего/последнего запуска. */
     var runStats by mutableStateOf("")
         private set
+
+    /** Последние размышления модели для живого статуса. Только показ, в историю и ответ не попадают. */
+    var liveThought by mutableStateOf("")
+        private set
     private var runStartedAt = 0L
     private var testsRanThisTurn = false
     fun noteToolRun(name: String) {
@@ -7412,7 +7416,7 @@ class ChatController(
         val ms = if (runStartedAt > 0) System.currentTimeMillis() - runStartedAt else 0
         runStats = "$name · ${ms / 1000}s · шагов ${items.count { it is UiItem.Tool }}"
     }
-    fun beginStats() { runStartedAt = System.currentTimeMillis(); runStats = ""; testsRanThisTurn = false }
+    fun beginStats() { runStartedAt = System.currentTimeMillis(); runStats = ""; testsRanThisTurn = false; liveThought = "" }
 
     /** Остановить всё: агента, фоновые команды и отложенные задачи. */
     fun stopAll() {
@@ -7434,6 +7438,7 @@ class ChatController(
         offerPendingUpdate()
         runCatching { com.pocketcode.QuickStatusWidget.refresh(app) }
         streamingIndex = null
+        liveThought = ""
         approval = null
         job = null
         stopService()
@@ -7460,6 +7465,7 @@ class ChatController(
         resetOcLoopState()
         offerPendingUpdate()
         streamingIndex = null
+        liveThought = ""
         approval?.result?.complete(false)
         approval = null
         stopService()
@@ -7483,9 +7489,13 @@ class ChatController(
 
     private fun handle(event: AgentEvent) {
         when (event) {
+            is AgentEvent.ThinkingDelta -> {
+                liveThought = (liveThought + event.text).takeLast(2000)
+            }
             is AgentEvent.TextDelta -> {
                 val idx = streamingIndex
                 if (idx == null) {
+                    liveThought = ""
                     items += UiItem.Assistant(event.text, System.currentTimeMillis())
                     streamingIndex = items.lastIndex
                 } else {
@@ -7495,12 +7505,14 @@ class ChatController(
             }
             AgentEvent.TextEnd -> {
                 streamingIndex = null
+                liveThought = ""
                 convertQuestionCards()
                 val last = (items.lastOrNull { it is UiItem.Assistant } as? UiItem.Assistant)?.text.orEmpty()
                 if (last.isNotBlank()) syncEvent("message", last)
             }
             is AgentEvent.ToolCall -> {
                 streamingIndex = null
+                liveThought = ""
                 items += UiItem.Tool(event.name, event.description, null, false)
                 Notifier.updateWorking(app, "Выполняю: ${event.name}")
             }
@@ -7522,6 +7534,7 @@ class ChatController(
             is AgentEvent.Usage -> recordUsage(event.input, event.output, event.cached, if (event.viaFallback) settings.fallbackProfileId.ifBlank { activeProfileId } else activeProfileId)
             is AgentEvent.StepLimit -> {
                 streamingIndex = null
+                liveThought = ""
                 limitHit = true
                 items += UiItem.Notice("Лимит шагов за запуск достигнут" + if (settings.autoContinue) ", продолжаю автоматически." else ". Напиши «продолжай».")
                 persist()
@@ -7533,15 +7546,18 @@ class ChatController(
                 if (!appVisible) Notifier.alert(app, "Агент остановился: ошибка", event.message.take(200))
                 lastRunFailed = true
                 streamingIndex = null
+                liveThought = ""
                 items += UiItem.Error(event.message + errorHint(event.message))
             }
             is AgentEvent.Notice -> {
                 streamingIndex = null
+                liveThought = ""
                 items += UiItem.Notice(event.text)
                 persist()
             }
             AgentEvent.Done -> {
                 streamingIndex = null
+                liveThought = ""
                 convertQuestionCards()
             }
         }
