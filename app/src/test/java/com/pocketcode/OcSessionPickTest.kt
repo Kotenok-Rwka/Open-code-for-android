@@ -50,6 +50,13 @@ class OcSessionPickTest {
     }
 
     @Test
+    fun buildsExportCommandForBothVersions() {
+        assertEquals("opencode session export --standalone 'ses_abc'", OcSessionPick.exportCommand(true, "ses_abc"))
+        assertEquals("opencode export 'ses_abc'", OcSessionPick.exportCommand(false, "ses_abc"))
+        assertEquals("ses_abcrm-rf", OcSessionPick.safeId("ses_abc'; rm -rf /"))
+    }
+
+    @Test
     fun detectsMissingSession() {
         assertTrue(OcSessionPick.isMissing("NotFoundError: Session not found: ses_abc"))
         assertTrue(OcSessionPick.isMissing("Error: session ses_abc not found"))

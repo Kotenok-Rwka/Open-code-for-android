@@ -60,4 +60,11 @@ object OcSessionPick {
 
     /** Ответ OpenCode говорит, что беседы с таким id нет (например, он сбросил свою базу). */
     fun isMissing(out: String): Boolean = missingRx.containsMatchIn(out)
+
+    /** Безопасный id для подстановки в команду оболочки: только буквы, цифры, _ и -. */
+    fun safeId(id: String): String = id.replace("'", "").replace(Regex("[^A-Za-z0-9_-]"), "")
+
+    /** Команда экспорта беседы: у OpenCode 2 она в `session export`, у 1.x — `export`. */
+    fun exportCommand(oc2: Boolean, safeId: String): String =
+        (if (oc2) "opencode session export --standalone" else "opencode export") + " '$safeId'"
 }

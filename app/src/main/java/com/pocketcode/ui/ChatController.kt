@@ -4139,7 +4139,8 @@ class ChatController(
     private var ocPreviewJob: kotlinx.coroutines.Job? = null
 
     private suspend fun fetchOcPreview(id: String) {
-        val raw = try { ocExport(id, 25) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { return }
+        val raw = try { ocExport(id, 25).text } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { return }
+        if (raw.isBlank()) { ocPreviews[id] = "(пусто)"; return }
         val last = withContext(Dispatchers.Default) {
             val t = runCatching {
                 OcSessionPick.v2Texts(Json.parseToJsonElement(jsonStart(raw)))
@@ -4224,17 +4225,44 @@ class ChatController(
         }
     }
 
-    private suspend fun ocExport(id: String, timeoutSec: Long): String {
-        val safe = id.replace("'", "").replace(Regex("[^A-Za-z0-9_-]"), "")
-        val rel = "tmp/pc_export_$safe.json"
+    /** Вывод экспорта беседы и причина, если вывод пустой. */
+    private class OcExportOut(val text: String, val error: String)
+
+    /**
+     * Экспорт беседы через файл: при выводе в pipe opencode (Bun) обрывает длинный JSON на ~64 КБ.
+     * Файл уникальный для каждого запуска: превью и открытие беседы могут идти одновременно.
+     */
+    private suspend fun ocExport(id: String, timeoutSec: Long): OcExportOut {
+        val safe = OcSessionPick.safeId(id)
+        val rel = "tmp/pc_export_${safe}_${System.nanoTime()}.json"
         val f = File(linuxEnv.rootfs, rel)
-        return try {
-            val export = proxyEnv() + (if (oc2) "opencode session export --standalone" else "opencode export") + " '$safe'"
-            runFull("$export > /$rel 2>/dev/null", timeoutSec)
+        val fe = File(linuxEnv.rootfs, "$rel.err")
+        val fc = File(linuxEnv.rootfs, "$rel.code")
+        var err = ""
+        val text = try {
+            val export = proxyEnv() + OcSessionPick.exportCommand(oc2, safe)
+            // stderr не скрываем: без него причина пустого вывода не видна
+            runFull("$export > /$rel 2>/$rel.err; echo \$? > /$rel.code", timeoutSec)
             if (f.exists() && f.length() > 0) withContext(Dispatchers.IO) { f.readText() } else ""
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            err = "opencode export не ответил за $timeoutSec с."
+            ""
         } finally {
+            if (err.isEmpty()) {
+                val e = runCatching { fe.readText() }.getOrDefault("").trim()
+                val c = runCatching { fc.readText() }.getOrDefault("").trim()
+                if (e.isNotEmpty() || c.isNotEmpty()) err = buildString {
+                    append("opencode export: ")
+                    if (e.isNotEmpty()) append(Secrets.mask(e.take(300))) else append("пустой ответ")
+                    if (c.isNotEmpty()) append(" (код $c)")
+                }
+            }
             runCatching { f.delete() }
+            runCatching { fe.delete() }
+            runCatching { fc.delete() }
         }
+        val out = if (text.isBlank()) err.ifBlank { "opencode export вернул пустой ответ." } else ""
+        return OcExportOut(text, out)
     }
 
     private fun collectTexts(el: kotlinx.serialization.json.JsonElement?, role: String?, out: MutableList<Pair<String?, String>>) {
@@ -4351,19 +4379,24 @@ class ChatController(
         ocSessionTitle = s.title.ifBlank { "Текущая беседа" }
         ocSessionsBusy = true
         ocSessionsMsg = "Открываю беседу… Если грузится слишком долго, уменьши «сколько сообщений показывать» в настройках OpenCode."
+        ocPreviewJob?.cancel()
         scope.launch {
             try {
-                val raw = try {
+                val res = try {
                     ocExport(s.id, 120)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    ""
+                    OcExportOut("", "") // empty input
                 }
+                val raw = res.text
                 val shown = mutableListOf<UiItem>()
                 var parseNote = ""
                 // Разбор тяжёлый, а беседа может быть огромной: делаем это вне главного потока и берём только хвост
-                val found = withContext(Dispatchers.Default) {
+                val found = if (raw.isBlank()) {
+                    parseNote = res.error.ifBlank { "opencode export вернул пустой ответ." }
+                    emptyList()
+                } else withContext(Dispatchers.Default) {
                     try {
                         if (raw.length > ocParseCap()) throw IllegalStateException("big")
                         val texts = mutableListOf<Pair<String?, String>>()
@@ -6011,7 +6044,7 @@ class ChatController(
         ocSessionsBusy = true
         ocSessionsMsg = "Готовлю файл…"
         scope.launch {
-            val raw = runCatching { ocExport(s.id, 180) }.getOrDefault("")
+            val raw = runCatching { ocExport(s.id, 180).text }.getOrDefault("")
             val md = withContext(Dispatchers.Default) {
                 val texts = try {
                     val l = mutableListOf<Pair<String?, String>>()
