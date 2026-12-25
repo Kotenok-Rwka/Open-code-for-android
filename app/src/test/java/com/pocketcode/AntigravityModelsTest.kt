@@ -58,6 +58,16 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun explainsThirdPartyLimit() {
+        val msg = "5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h57m55s."
+        val hint = AntigravityCli.thirdPartyLimitHint(msg)
+        assertEquals(AntigravityCli.LIMIT_HINT, hint)
+        assertTrue(hint!!.contains("Gemini"))
+        assertEquals(null, AntigravityCli.thirdPartyLimitHint("network timeout"))
+        assertEquals(AntigravityCli.LIMIT_HINT, AntigravityCli.thirdPartyLimitHint("Weekly usage limit reached for claude"))
+    }
+
+    @Test
     fun explainsRegionAndCpuErrors() {
         assertEquals(AntigravityCli.REGION_HINT, AntigravityCli.regionHint("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"))
         assertEquals(AntigravityCli.REGION_HINT, AntigravityCli.regionHint("Your current account is not eligible ... not currently available in your location"))

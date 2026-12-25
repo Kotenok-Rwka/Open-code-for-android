@@ -106,8 +106,16 @@ fun DiagScreen(vm: ChatController, onBack: () -> Unit) {
             OutlinedButton(
                 onClick = { cleanBusy = true; cleanMsg = "Чищу…"; dScope.launch { cleanMsg = vm.cleanCaches(); cleanBusy = false; storage = vm.storageUsage() } },
                 enabled = !cleanBusy, modifier = Modifier.fillMaxWidth(),
-            ) { Text("Очистить кэш (npm, apk, временные файлы)") }
+            )             { Text("Очистить кэш (npm, apk, временные файлы)") }
             cleanMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            var buildCleanMsg by remember { mutableStateOf<String?>(null) }
+            var buildCleanBusy by remember { mutableStateOf(false) }
+            OutlinedButton(
+                onClick = { buildCleanBusy = true; buildCleanMsg = "Чищу…"; dScope.launch { buildCleanMsg = vm.cleanBuildCaches(); buildCleanBusy = false; storage = vm.storageUsage() } },
+                enabled = !buildCleanBusy, modifier = Modifier.fillMaxWidth(),
+            ) { Text("Освободить место: кэш сборки, старые логи agy, /tmp") }
+            buildCleanMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Text("SDK, проекты и готовые APK (build/outputs) не удаляются. Кэш Gradle и промежуточные файлы сборки — самое тяжёлое после SDK; после чистки первая сборка идёт дольше.", style = MaterialTheme.typography.labelSmall)
             Text("Автоочистка старых чатов и снимков (закреплённые чаты не трогаются):", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                 listOf(0 to "выкл", 14 to "14 дн.", 30 to "30 дн.", 60 to "60 дн.").forEach { (days, label) ->

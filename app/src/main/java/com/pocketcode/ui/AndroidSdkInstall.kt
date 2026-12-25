@@ -108,9 +108,13 @@ if [ -z "§A2" ]; then
   [ -n "§C" ] && "§C" version >/dev/null 2>&1 && A2="§C"
 fi
 mkdir -p ~/.gradle
-grep -v -e '^android.aapt2FromMavenOverride=' -e '^org.gradle.java.home=' ~/.gradle/gradle.properties 2>/dev/null > ~/.gradle/gradle.properties.new
+grep -v -e '^android.aapt2FromMavenOverride=' -e '^org.gradle.java.home=' -e '^org.gradle.daemon=' -e '^org.gradle.workers.max=' -e '^org.gradle.jvmargs=' ~/.gradle/gradle.properties 2>/dev/null > ~/.gradle/gradle.properties.new
 echo "org.gradle.java.home=§JH" >> ~/.gradle/gradle.properties.new
 [ -n "§A2" ] && echo "android.aapt2FromMavenOverride=§A2" >> ~/.gradle/gradle.properties.new
+# Ограничения для телефона: без фоновых демонов, не больше 2 сборщиков и 1,5 ГБ памяти — иначе Gradle съедает RAM и греет телефон.
+echo "org.gradle.daemon=false" >> ~/.gradle/gradle.properties.new
+echo "org.gradle.workers.max=2" >> ~/.gradle/gradle.properties.new
+echo "org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m" >> ~/.gradle/gradle.properties.new
 mv -f ~/.gradle/gradle.properties.new ~/.gradle/gradle.properties
 if [ -f settings.gradle ] || [ -f settings.gradle.kts ]; then
   grep -q '^sdk.dir=' local.properties 2>/dev/null || echo "sdk.dir=§SDK" >> local.properties
@@ -126,6 +130,23 @@ else
 fi
 echo "Перед командами сборки: @ENV@"
 echo "код установки SDK: 0"
+""".trimIndent()
+
+    /**
+     * Ограничения Gradle для телефона в ~/.gradle/gradle.properties: без фоновых демонов,
+     * не больше двух сборщиков и 1,5 ГБ памяти. Повторный запуск безопасен: старые строки
+     * заменяются, остальные настройки файла остаются.
+     */
+    fun limitsCommand(): String = LIMITS_SCRIPT.replace('§', '$')
+
+    private val LIMITS_SCRIPT = """
+mkdir -p /root/.gradle
+P=/root/.gradle/gradle.properties
+grep -v -e '^org.gradle.daemon=' -e '^org.gradle.workers.max=' -e '^org.gradle.jvmargs=' "§P" 2>/dev/null > "§P.new"
+printf '%s\n' 'org.gradle.daemon=false' 'org.gradle.workers.max=2' 'org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m' >> "§P.new"
+if [ ! -f "§P" ] || ! cmp -s "§P" "§P.new" 2>/dev/null; then mv -f "§P.new" "§P"; fi
+rm -f "§P.new" 2>/dev/null
+echo ok
 """.trimIndent()
 
     fun command(): String =

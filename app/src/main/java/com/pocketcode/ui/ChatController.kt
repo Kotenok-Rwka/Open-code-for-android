@@ -1440,6 +1440,7 @@ class ChatController(
         ocSessionId = null
         ocSessionTitle = ""
         agConversationId = null
+        agLastInputTokens = 0
         agModel = null
         loadOcProject()
         refreshProjects()
@@ -1815,6 +1816,7 @@ class ChatController(
         currentId = null
         contextUsed = 0
         agConversationId = null
+        agLastInputTokens = 0
     }
 
     /**
@@ -2124,6 +2126,15 @@ class ChatController(
             send(t)
             return
         }
+        // В режимах CLI (agy, opencode) ввод во время хода процесс не читает: ставим
+        // уточнение в очередь, и оно уйдёт само сразу после ответа, а не зависнет.
+        if (antigravityMode || openCodeMode) {
+            queue += t
+            saveQueue()
+            items += UiItem.Notice("Уточнение в очереди: отправится агенту сразу после текущего хода.")
+            persist()
+            return
+        }
         notes.add(t)
         items += UiItem.User(t, 0, System.currentTimeMillis())
         persist()
@@ -2271,6 +2282,7 @@ class ChatController(
         agent = null
         currentId = data.id
         agConversationId = data.agConversationId
+        agLastInputTokens = 0
         agModel = data.agModel
         updateContextUsage()
         streamingIndex = null
@@ -4450,6 +4462,32 @@ class ChatController(
         private set
     fun setCleanupDaysValue(d: Int) { cleanupDays = d; settingsStore.rawPut("cleanupDays", d.toString()) }
 
+    /**
+     * Освобождает место без потери важного: кэш Gradle, промежуточные файлы сборки
+     * (готовые APK в build/outputs остаются), старые логи фоновых задач agy, /tmp и кэш npm/apk.
+     * SDK, проекты и настройки не трогает. Первая сборка после чистки идёт дольше.
+     */
+    suspend fun cleanBuildCaches(): String {
+        if (!linuxActive) return "Linux не включён: чистить нечего."
+        if (running) return "Агент работает: дождись окончания или нажми «Стоп», чтобы не сломать сборку."
+        val before = withContext(Dispatchers.IO) { dirSize(linuxEnv.rootfs) }
+        val script = """
+            rm -rf /root/.gradle/caches /root/.gradle/daemon /root/.gradle/native /root/.gradle/notifications 2>/dev/null
+            for d in §(find /work -maxdepth 4 -type d -name build 2>/dev/null); do
+              for s in intermediates tmp generated .transforms kotlin; do rm -rf "§d/§s" 2>/dev/null; done
+            done
+            find /work -maxdepth 3 -type d -name .gradle -prune -exec rm -rf {} + 2>/dev/null
+            rm -rf /root/.gemini/antigravity-cli/brain/*/.system_generated/tasks/*.log 2>/dev/null
+            rm -rf /tmp/* 2>/dev/null
+            rm -rf /root/.npm/_cacache /root/.npm/_logs /root/.cache 2>/dev/null
+            echo ok
+        """.trimIndent().replace('§', '$')
+        runCatching { runFull(script, 600) }
+        val after = withContext(Dispatchers.IO) { dirSize(linuxEnv.rootfs) }
+        val freed = (before - after).coerceAtLeast(0)
+        return "Освобождено ≈ ${com.pocketcode.formatSize(freed)}. Кэш Gradle, промежуточные файлы сборки, старые логи agy, /tmp и кэш npm очищены. SDK, проекты и готовые APK (build/outputs) остались на месте; следующая сборка будет дольше — Gradle заново соберёт кэш."
+    }
+
     /** Чистит кэш npm и apk, временные файлы; возвращает сообщение с освобождённым местом. */
     suspend fun cleanCaches(): String {
         if (!linuxActive) return "Linux не включён: чистить нечего."
@@ -4554,6 +4592,9 @@ class ChatController(
         list += "Linux целиком (система, пакеты, OpenCode)" to rootTotal
         list += "  из них данные и беседы OpenCode" to dirSize(oc)
         list += "  из них кэш npm" to dirSize(npm)
+        list += "  Android SDK и NDK" to dirSize(File(root, "opt/android-sdk"))
+        list += "  Кэш Gradle (можно чистить)" to dirSize(File(root, "root/.gradle"))
+        list += "  Логи и беседы agy" to dirSize(File(root, "root/.gemini/antigravity-cli"))
         list += "Проекты (папка приложения)" to dirSize(privateDir)
         if (sharedDir.exists()) list += "Проекты в общей папке PocketCode" to dirSize(sharedDir)
         list += "Снимки для отката" to dirSize(File(app.filesDir, "snapshots"))
@@ -4610,6 +4651,12 @@ class ChatController(
      * `agy --continue` берёт последнюю беседу, и два чата на телефоне смешивали бы ответы.
      */
     private var agConversationId by mutableStateOf<String?>(null)
+
+    /** Вход последнего шага Antigravity (токены): по нему решаем, не пора ли начать новую беседу. */
+    private var agLastInputTokens = 0
+
+    /** Ограничения Gradle для телефона записаны в этом запуске приложения. */
+    private var gradleLimitsTuned = false
 
     /**
      * Модель Antigravity для этого чата (slug из `agy models`). null — модель по умолчанию:
@@ -7198,6 +7245,7 @@ class ChatController(
                             if (retryId == runId) { running = false; val rp = ocRetryPrompt ?: "Продолжай с того места, где остановился."; ocRetryPrompt = null; sendViaOpenCode(rp, isRetry = true) }
                         }
                     } else {
+                        if (lastRunFailed && queue.isNotEmpty()) items += UiItem.Notice("Очередь (${queue.size}) ждёт: ответ закончился ошибкой. Нажми «Отправить сейчас» или отправь сообщение заново.")
                         val next = if (!lastRunFailed && queue.isNotEmpty()) queue.removeAt(0).also { saveQueue() } else null
                         if (ocCompactSoon && next == null) { ocCompactSoon = false; compactOcSession() }
                         else if (next != null) send(next)
@@ -7219,6 +7267,14 @@ class ChatController(
             return
         }
         if (currentId == null) currentId = UUID.randomUUID().toString()
+        // Разросшаяся беседа сжигает лимиты моделей за один запрос: agy на каждом шаге
+        // заново отправляет всю историю. Перевалил порог входа — начинаем новую беседу.
+        if (agConversationId != null && agLastInputTokens >= AntigravityCli.CONTEXT_RESET_TOKENS) {
+            val big = agLastInputTokens
+            agConversationId = null
+            agLastInputTokens = 0
+            items += UiItem.Notice("Контекст беседы Antigravity вырос до ${big / 1000} тыс. токенов: каждый шаг снова отправляет их модели и сжигает лимит. Начинаю новую беседу — если нужно, коротко повтори, что уже сделано.")
+        }
         beginStats()
         items += UiItem.User(prompt, 0, System.currentTimeMillis())
         val reply = UiItem.Assistant(agWait, System.currentTimeMillis())
@@ -7271,6 +7327,17 @@ class ChatController(
             var totalOut = 0
             try {
                 withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
+                // Ограничения Gradle для телефона (без демонов, 2 сборщика, 1,5 ГБ памяти)
+                // пишем один раз за запуск приложения: меньше RAM, тепла и места на кэш.
+                if (!gradleLimitsTuned) {
+                    withContext(Dispatchers.IO) { runCatching { runFull(AndroidSdkInstall.limitsCommand(), 30) } }
+                    gradleLimitsTuned = true
+                }
+                val agHome = File(linuxEnv.rootfs, "root")
+                var buildLine = ""
+                var buildPct = 0
+                var buildStartedAt = 0L
+                var buildNotedDone = false
                 val raw = StringBuilder()
                 val shown = StringBuilder()
                 var plain = StringBuilder()
@@ -7285,6 +7352,7 @@ class ChatController(
                 while (true) {
                     raw.setLength(0); shown.setLength(0); plain = StringBuilder()
                     answer = null; convId = null; evError = null; denied = emptyList(); code = -1; timeoutMsg = null
+                    buildLine = ""; buildPct = 0; buildStartedAt = 0L; buildNotedDone = false
                     // Повтор запуска с другими флагами: возвращаем заглушку вместо старого прогресса.
                     if (attempt > 0) withContext(Dispatchers.Main) {
                         if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
@@ -7308,6 +7376,7 @@ class ChatController(
                             (if (steps > 0) " · шагов $steps" else "")
                         val lines = ArrayList<String>()
                         if (status.isNotEmpty()) lines += status
+                        if (buildLine.isNotEmpty()) lines += buildLine
                         lines += stepLines
                         return (listOf(head) + lines).joinToString("\n")
                     }
@@ -7354,14 +7423,35 @@ class ChatController(
                     val startedAt = System.currentTimeMillis()
                     // Живой таймер: даже если agy молчит, видно, что он работает, и сколько уже идёт.
                     val beat = launch {
+                        var tick = 0
                         while (true) {
                             kotlinx.coroutines.delay(1000)
+                            tick++
+                            // Раз в 3 секунды читаем хвост свежего лога фоновой задачи agy: если это
+                            // сборка Gradle, показываем число задач, примерный процент и остаток.
+                            if (tick % 3 == 0) {
+                                val now = System.currentTimeMillis()
+                                if (buildStartedAt == 0L) buildStartedAt = now
+                                val age = ((now - buildStartedAt) / 1000).coerceAtLeast(0)
+                                val bp = withContext(Dispatchers.IO) {
+                                    runCatching { AntigravityBuild.readProgress(agHome, convId, startedAt - 3_000, age) }.getOrNull()
+                                }
+                                if (bp != null) {
+                                    buildLine = AntigravityBuild.line(bp, age)
+                                    buildPct = bp.percent
+                                    if ((bp.done || bp.failed) && !buildNotedDone) {
+                                        buildNotedDone = true
+                                        addStep(if (bp.done) "✅ сборка APK завершена" else "⚠️ сборка APK: ошибка")
+                                    }
+                                }
+                            }
                             val el = AntigravityCli.elapsed((System.currentTimeMillis() - runStart) / 1000)
                             val st = status.removePrefix("⏳ Antigravity: ").trimEnd('…').trim()
                             withContext(Dispatchers.Main) {
                                 runStats = "Antigravity · $el" + (if (steps > 0) " · шагов $steps" else "") +
-                                    (if (tokIn + tokOut > 0) " · вход $tokIn · выход $tokOut" else "")
-                                liveThought = "Antigravity: " + st.ifEmpty { "работает" } + " · $el"
+                                    (if (tokIn + tokOut > 0) " · вход $tokIn · выход $tokOut" else "") +
+                                    (if (buildLine.isNotEmpty()) " · 🔨 " + (if (buildPct >= 100) "готово" else "$buildPct%") else "")
+                                liveThought = "Antigravity: " + st.ifEmpty { if (buildLine.isNotEmpty()) "сборка APK" else "работает" } + " · $el"
                             }
                             paint(force = true)
                             runCatching { Notifier.updateWorking(app, "Antigravity · $el" + (if (st.isNotEmpty()) " · $st" else "")) }
@@ -7377,6 +7467,22 @@ class ChatController(
                                 lines.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                             }
                             if (item == null) {
+                                // Долгая сборка (Gradle/DEX) молчит дольше порога, но процесс ещё
+                                // работает: не обрываем её. Проверяем, жив ли Gradle/Java и свеж ли лог задачи.
+                                val building = withContext(Dispatchers.IO) {
+                                    AntigravityBuild.buildProcessRunning() ||
+                                        AntigravityBuild.buildFresh(agHome, convId, startedAt - 3_000, System.currentTimeMillis())
+                                }
+                                if (building && agIdleMin > 0) {
+                                    lastEventAt = System.currentTimeMillis()
+                                    status = "🔨 идёт сборка — жду (порог молчания не действует, пока работает Gradle)"
+                                    if (buildLine.isEmpty()) {
+                                        val el = ((System.currentTimeMillis() - runStart) / 1000).coerceAtLeast(0)
+                                        buildLine = "🔨 сборка APK идёт · " + AntigravityCli.elapsed(el)
+                                    }
+                                    paint(force = true)
+                                    continue
+                                }
                                 timeoutMsg = "Antigravity молчал $agIdleMin мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
                                 break
                             }
@@ -7504,6 +7610,8 @@ class ChatController(
                 ).trim()
                 val totalSec = (System.currentTimeMillis() - runStart) / 1000
                 val totalEl = AntigravityCli.elapsed(totalSec)
+                // Запоминаем вход последнего шага: если он огромный, следующий запрос начнёт новую беседу.
+                if (totalIn > 0) agLastInputTokens = totalIn
                 runStats = "Antigravity · $totalEl" + (if (totalSteps > 0) " · шагов $totalSteps" else "") +
                     (if (totalIn + totalOut > 0) " · вход $totalIn · выход $totalOut" else "")
                 AppLog.log("AGY", "итог: ${totalEl}, код=$code, шагов=$totalSteps, ответ=${body.length} симв." + (if (evError != null) ", ошибка=${evError.take(150)}" else ""))
@@ -7520,6 +7628,7 @@ class ChatController(
                 val lostConv = evError?.contains("not found") == true
                 if (lostConv) {
                     agConversationId = null
+                    agLastInputTokens = 0
                     persist()
                 }
                 // Заглушку «⏳ думает…» и строку статуса при ошибке убираем; частичный текст ответа оставляем.
@@ -7538,6 +7647,7 @@ class ChatController(
                     val clientElig = AntigravityCli.clientEligibilityHint(allErr)
                     val imm = AntigravityCli.immHint(allErr)
                     val printTo = AntigravityCli.printTimeoutHint(allErr)
+                    val limit = AntigravityCli.thirdPartyLimitHint(allErr)
                     var verifyLink = ""
                     if (verify != null) {
                         verifyLink = AntigravityCli.validationUrl(allErr)
@@ -7586,6 +7696,8 @@ class ChatController(
                                 stepNote + "\n\nПоследний текст агента (не итог задачи):\n" + shownErr
                             deniedText != null -> "Antigravity не выполнил запрос: инструменты заблокированы правами.\n\n" + deniedText +
                                 stepNote + "\n\nВывод:\n" + shownErr
+                            limit != null -> "Antigravity: лимит на модели Claude и GPT исчерпан.\n\n" + limit +
+                                stepNote + "\n\nВывод agy:\n" + shownErr
                             else -> (if (code == 0) "Antigravity завершил запрос без ответа." else "Antigravity завершился с кодом $code.") +
                                 stepNote + "\n\n💡 Это бета-функция. Проверь по порядку: " +
                                 "1) VPN включён, страна выхода поддерживается Google; " +
@@ -7623,8 +7735,14 @@ class ChatController(
                     if (!lastRunFailed && queue.isNotEmpty()) {
                         val next = queue.removeAt(0).also { saveQueue() }
                         send(next)
-                    } else if (!appVisible) {
-                        Notifier.alert(app, "Antigravity закончил", (items.lastOrNull { it is UiItem.Assistant } as? UiItem.Assistant)?.text?.takeLast(200) ?: "Готово", continueTab = tabNo)
+                    } else {
+                        if (lastRunFailed && queue.isNotEmpty()) {
+                            items += UiItem.Notice("Очередь (${queue.size}) ждёт: ответ закончился ошибкой. Нажми «Отправить сейчас» или отправь сообщение заново.")
+                            persist()
+                        }
+                        if (!appVisible) {
+                            Notifier.alert(app, "Antigravity закончил", (items.lastOrNull { it is UiItem.Assistant } as? UiItem.Assistant)?.text?.takeLast(200) ?: "Готово", continueTab = tabNo)
+                        }
                     }
                 }
             }

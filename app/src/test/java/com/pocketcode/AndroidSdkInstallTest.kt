@@ -31,6 +31,18 @@ class AndroidSdkInstallTest {
     }
 
     @Test
+    fun limitsGradleForPhone() {
+        assertTrue(cmd.contains("org.gradle.daemon=false"))
+        assertTrue(cmd.contains("org.gradle.workers.max=2"))
+        assertTrue(cmd.contains("org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m"))
+        val lim = AndroidSdkInstall.limitsCommand()
+        assertTrue(lim.contains("org.gradle.daemon=false"))
+        assertFalse(lim.contains("§"))
+        val p = ProcessBuilder("sh", "-n", "-c", lim).redirectErrorStream(true).start()
+        assertEquals(p.inputStream.bufferedReader().readText(), 0, p.waitFor())
+    }
+
+    @Test
     fun checksFreeSpace() {
         assertTrue(cmd.contains("df -Pk"))
         assertTrue(cmd.contains(AndroidSdkInstall.MIN_FREE_KB.toString()))

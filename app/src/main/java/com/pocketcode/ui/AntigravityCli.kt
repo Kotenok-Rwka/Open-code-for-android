@@ -44,6 +44,9 @@ object AntigravityCli {
     /** Подробности WARNING (всё после первого абзаца). */
     val WARNING_REST: String = WARNING.removePrefix(WARNING_INTRO).trim()
 
+    /** После какого входа (токенов за шаг) прошлая беседа считается слишком большой: новую начинаем сами. */
+    const val CONTEXT_RESET_TOKENS = 250_000
+
     /** Порог молчания agy в минутах: 0 — без предела (остановит только «Стоп»). */
     val IDLE_CHOICES = listOf(30, 60, 120, 480, 0)
     fun idleLabel(min: Int): String = when {
@@ -355,6 +358,33 @@ fi
         val s = shown.trim()
         if (s.isNotEmpty()) return s
         return if (ok) plain.trim() else ""
+    }
+
+    /**
+     * Лимит Antigravity на сторонние модели (Claude и GPT) исчерпан. Это общий лимит аккаунта
+     * Antigravity (у Claude/GPT свой 5-часовой и недельный лимит, у Gemini — отдельный).
+     * Один шаг с огромным контекстом может забрать почти весь лимит: agy каждый раз
+     * отправляет модели всю беседу.
+     */
+    val LIMIT_HINT = """
+        Кончился лимит Antigravity на сторонние модели (Claude и GPT). Это лимит аккаунта Antigravity, а не ошибка PocketCode: у Claude и GPT свои 5-часовой и недельный лимиты, у Gemini — отдельные.
+
+        Почему «сгорел за один запрос»: agy на каждом шаге заново отправляет модели всю беседу. Если вход одного шага вырос до сотен тысяч токенов (беседа долго росла), такой шаг тратит почти весь 5-часовой лимит.
+
+        Что сделать:
+        • переключись на модель Gemini в списке моделей Antigravity — её лимит отдельный (в «Antigravity: настройки» → «Лимиты (agy usage)» видно остаток по каждой семье моделей);
+        • дождись сброса — время окончания есть в тексте ошибки («Resets in …»);
+        • PocketCode сам начнёт новую беседу, если вход вырос больше 250 тыс. токенов; вручную — «Новый чат» или /new;
+        • не продолжай разросшуюся беседу после исчерпания лимита: каждый шаг снова тратит токены.
+    """.trimIndent()
+
+    /** Текст ошибки про исчерпанный лимит сторонних моделей (Claude/GPT) → объяснение или null. */
+    fun thirdPartyLimitHint(output: String): String? {
+        val s = output.lowercase()
+        val hit = s.contains("third-party usage limit") || s.contains("third party usage limit") ||
+            (s.contains("usage limit reached") && (s.contains("5-hour") || s.contains("weekly") ||
+                s.contains("claude") || s.contains("gpt")))
+        return if (hit) LIMIT_HINT else null
     }
 
     /** Объяснение, если agy заблокировал инструменты правами (denied_actions) и ответ пустой. */
