@@ -4109,40 +4109,125 @@ class ChatController(
     fun dismissError(i: Int) { dismissedErrors += i }
     fun clearDismissedErrors() { dismissedErrors.clear() }
 
+    /** Сколько фото сейчас читается с диска: в поле ввода видно «Загружаю фото…». */
+    var attachingImages by mutableStateOf(0)
+        private set
+
     fun attachImage(uri: android.net.Uri) = attachImages(listOf(uri))
 
     fun attachImages(uris: List<android.net.Uri>) {
-        val room = (12 - pendingImages.size).coerceAtLeast(0)
-        if (room == 0) {
-            items += UiItem.Error("Можно приложить не больше 12 картинок за раз.")
+        if (uris.isEmpty()) return
+        if (running) {
+            items += UiItem.Error("Агент сейчас работает. Прикрепить фото можно после окончания ответа.")
             return
         }
+        val room = (PhotoAttach.MAX_PHOTOS - pendingImages.size).coerceAtLeast(0)
+        if (room == 0) {
+            items += UiItem.Error("Можно приложить не больше ${PhotoAttach.MAX_PHOTOS} фото к одному сообщению.")
+            return
+        }
+        val take = uris.take(room)
+        attachingImages += take.size
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                uris.take(room).mapNotNull { uri -> runCatching { loadImage(uri) }.getOrNull() }
+            val loaded = ArrayList<Block.Image>()
+            var firstError = ""
+            withContext(Dispatchers.IO) {
+                for (uri in take) {
+                    runCatching { loadImage(uri) }
+                        .onSuccess { loaded += it }
+                        .onFailure { if (firstError.isEmpty()) firstError = it.message ?: "ошибка чтения" }
+                }
             }
+            attachingImages = (attachingImages - take.size).coerceAtLeast(0)
             pendingImages = pendingImages + loaded
-            if (loaded.size < uris.size) {
-                items += UiItem.Error("Часть картинок не удалось прочитать (неподдерживаемый формат или нет доступа).")
+            if (uris.size > room) {
+                items += UiItem.Error("Можно приложить не больше ${PhotoAttach.MAX_PHOTOS} фото: лишние не добавлены.")
+            }
+            if (loaded.size < take.size) {
+                items += UiItem.Error(
+                    "Не удалось приложить фото: ${take.size - loaded.size}." +
+                        (if (firstError.isNotEmpty()) " Причина: $firstError." else "") +
+                        " Поддерживаются JPG, PNG, WEBP и GIF.",
+                )
             }
         }
     }
 
     fun removeImage(i: Int) { pendingImages = pendingImages.filterIndexed { idx, _ -> idx != i } }
 
+    fun clearImages() { pendingImages = emptyList() }
+
+    /** Убирает отправленные фото из очереди вложений (новые, добавленные во время отправки, остаются). */
+    private fun consumeImages(n: Int) { if (n > 0) pendingImages = pendingImages.drop(n) }
+
+    /**
+     * Сохраняет приложенные фото файлами в проект для Antigravity и OpenCode.
+     * Возвращает имена файлов (без пути): внутри Linux папка проекта видна как /work.
+     */
+    private fun saveCliPhotos(images: List<Block.Image>): List<String> {
+        if (images.isEmpty()) return emptyList()
+        val dir = File(workspace.root, PhotoAttach.REL_DIR)
+        val ts = System.currentTimeMillis()
+        val names = ArrayList<String>()
+        runCatching { dir.mkdirs() }
+        images.forEachIndexed { i, img ->
+            val name = PhotoAttach.fileName(ts, i)
+            runCatching {
+                File(dir, name).writeBytes(android.util.Base64.decode(img.data, android.util.Base64.DEFAULT))
+                names += name
+            }
+        }
+        return names
+    }
+
+    /** Читает фото: уменьшает до 1280 px, поворачивает по EXIF, кодирует в JPEG. */
     private fun loadImage(uri: android.net.Uri): Block.Image {
-        val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("файл не открылся")
+        val resolver = app.contentResolver
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+            ?: error("нет доступа к файлу")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("файл не картинка или формат не поддерживается")
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2400) sample *= 2
-        val bmp = android.graphics.BitmapFactory.decodeByteArray(
-            bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
-        ) ?: error("не картинка")
-        val scale = 1280f / maxOf(bmp.width, bmp.height)
-        val out = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+        val bmp = resolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(
+                it, null,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+            )
+        } ?: error("картинка повреждена или слишком большая")
+        // Камеры часто сохраняют фото боком: поворачиваем по метке EXIF.
+        val matrix = try {
+            val exif = resolver.openInputStream(uri)?.use { android.media.ExifInterface(it) }
+            when (exif?.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> android.graphics.Matrix().apply { postRotate(90f) }
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> android.graphics.Matrix().apply { postRotate(180f) }
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> android.graphics.Matrix().apply { postRotate(270f) }
+                android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> android.graphics.Matrix().apply { postScale(-1f, 1f) }
+                android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> android.graphics.Matrix().apply { postScale(1f, -1f) }
+                else -> null
+            }
+        } catch (_: Throwable) { null }
+        val upright = if (matrix != null) android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true) else bmp
+        val scale = 1280f / maxOf(upright.width, upright.height)
+        val scaled = if (scale < 1f) {
+            android.graphics.Bitmap.createScaledBitmap(
+                upright,
+                (upright.width * scale).toInt().coerceAtLeast(1),
+                (upright.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else upright
+        // Прозрачный PNG в JPEG стал бы чёрным: кладём его на белый фон.
+        val flat = if (scaled.hasAlpha()) {
+            android.graphics.Bitmap.createBitmap(scaled.width, scaled.height, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+                val c = android.graphics.Canvas(b)
+                c.drawColor(android.graphics.Color.WHITE)
+                c.drawBitmap(scaled, 0f, 0f, null)
+            }
+        } else scaled
         val bos = java.io.ByteArrayOutputStream()
-        out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, bos)
+        flat.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, bos)
+        if (bos.size() == 0) error("не удалось сохранить картинку")
         return Block.Image("image/jpeg", android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP))
     }
 
@@ -6028,6 +6113,8 @@ class ChatController(
     /** Разрешено «всё» до конца этой беседы (не сохраняется между запусками приложения). */
     private var ocAllowSession = false
     private var ocRetryPrompt: String? = null
+    /** Флаги -f с приложенными фото для текущего запуска OpenCode (повтор использует их же). */
+    private var ocPhotoFlags = ""
     private val permRegex = Regex("""permission requested: (\w+) \(([^)]+)\); auto-rejecting""")
 
     /** Отпечаток файлов проекта: меняется, если модель изменила, создала или удалила файл. */
@@ -6776,7 +6863,7 @@ class ChatController(
         return true
     }
 
-    private fun sendViaOpenCode(prompt: String, isRetry: Boolean = false, shown: String = prompt) {
+    private fun sendViaOpenCode(prompt: String, isRetry: Boolean = false, shown: String = prompt, images: List<Block.Image> = emptyList()) {
         if (!linuxActive) {
             items += UiItem.Error("Режим OpenCode работает только в Linux: включи его и установи в разделе «Проекты», затем «Терминал» → «Установить OpenCode».")
             return
@@ -6805,8 +6892,19 @@ class ChatController(
         }
         if (!isRetry && ocFreshEach) { ocSessionId = null; ocSessionTitle = ""; setOcContinue(false) }
         if (currentId == null) currentId = UUID.randomUUID().toString()
+        // OpenCode run требует текст даже с фото: без подписи отправляем короткую просьбу.
+        val promptText = prompt.ifBlank { if (images.isNotEmpty()) "Посмотри приложенное фото и опиши, что на нём." else prompt }
         if (!isRetry) {
-            items += UiItem.User(shown, 0, System.currentTimeMillis())
+            // Фото сохраняем файлами в проект: opencode run прикрепит их флагом -f.
+            val names = saveCliPhotos(images)
+            ocPhotoFlags = PhotoAttach.opencodeFlags(names)
+            if (images.isNotEmpty()) {
+                consumeImages(images.size)
+                if (names.size < images.size) {
+                    items += UiItem.Notice("Часть фото не удалось сохранить в проект: прикреплено ${names.size} из ${images.size}.")
+                }
+            }
+            items += UiItem.User(shown, images.size, System.currentTimeMillis())
             ocRetries = 0; ocSwitchTries = 0; ocFbUsed = false; ocRetryPrompt = null
             ocAddLong("ocRuns", System.currentTimeMillis(), 300); accBump(false)
             ocTryErrors.clear(); ocTryQueue.clear(); ocTryTotal = 1
@@ -6824,7 +6922,7 @@ class ChatController(
         persist()
         startService()
         Notifier.clearAlert(app, tabNo)
-        val sentPrompt = ocCarry?.let { it + "\n---\n" + prompt }?.also { ocCarry = null } ?: prompt
+        val sentPrompt = ocCarry?.let { it + "\n---\n" + promptText }?.also { ocCarry = null } ?: promptText
         val q = "'" + sentPrompt.replace("'", "'\\''") + "'"
         val modelName = OpenCode2.modelWithVariant(ocModel.trim(), ocVariant)
         val model = modelName.takeIf { it.isNotEmpty() }?.let { " -m '" + it.replace("'", "") + "'" } ?: ""
@@ -6839,7 +6937,7 @@ class ChatController(
         if (!isRetry) { refreshOcProviders(); OpenCode2.freeModelWarning((ocProviders + ocV2Providers).distinct(), ocModel.trim())?.let { items.add(items.lastIndex, UiItem.Notice(it)) } }
         val replyAt = items.indexOfFirst { it === reply }
         val run = if (oc2) "opencode run --standalone --print-logs --thinking" + OpenCode2.agentArgs(ocAgent) else "opencode run --print-logs --log-level ERROR"
-        val cmd = proxyEnv() + oc2Keys() + (if (oc2) "" else perm) + run + (if (cards) " --format json" else "") + resume + model + " " + q
+        val cmd = proxyEnv() + oc2Keys() + (if (oc2) "" else perm) + run + (if (cards) " --format json" else "") + resume + model + ocPhotoFlags + " " + q
         val idx = replyAt
         val myRun = ++runId
         val runStart = System.currentTimeMillis()
@@ -6858,7 +6956,7 @@ class ChatController(
                     val order = OpenCode2.modelOrder(ocModel, ocFallbackModel, all)
                     ocTryQueue.clear(); ocTryQueue.addAll(order.drop(1)); ocTryTotal = order.size
                 }
-                if (!isRetry) runCatching { snapshots.create(currentProject, workspace.root, prompt) }
+                if (!isRetry) runCatching { snapshots.create(currentProject, workspace.root, promptText) }
                 if (ocTryActive) runStamp = ocWorkspaceStamp()
                 if (oc2) runCatching { withContext(Dispatchers.IO) { writeOc2Config() } }
                 // Зависшие процессы opencode от прошлых запусков держат блокировку базы и новые запуски молчат: убираем их (если не идёт другая вкладка)
@@ -6981,7 +7079,7 @@ class ChatController(
                                 if (sid != null && sid != ocSessionId) {
                                     ocSessionId = sid
                                     if (ocSessionTitle.isBlank() || ocSessionTitle == "Текущая беседа") {
-                                        ocSessionTitle = prompt.lineSequence().firstOrNull()?.trim()?.take(40).orEmpty().ifBlank { "Текущая беседа" }
+                                        ocSessionTitle = promptText.lineSequence().firstOrNull()?.trim()?.take(40).orEmpty().ifBlank { "Текущая беседа" }
                                     }
                                     persist()
                                 }
@@ -7094,7 +7192,7 @@ class ChatController(
                 }
                 // Токены: точные из событий OpenCode, иначе оценка по длине текста (≈3 символа на токен)
                 if (ocTokSeen) recordUsage(ocTokIn, ocTokOut, ocTokCache)
-                else if (success && text.isNotBlank()) recordUsage(prompt.length / 3 + 1, text.length / 3 + 1, 0)
+                else if (success && text.isNotBlank()) recordUsage(promptText.length / 3 + 1, text.length / 3 + 1, 0)
                 if (ocTokSeen && ocStepCtx > 0) ocCtxTokens = ocStepCtx
                 collectOcPerms(text)
                 val freeLimit = stopped?.kind == OcErrLog.Kind.LIMIT || (!success && text.contains("Free usage limit", ignoreCase = true))
@@ -7261,7 +7359,7 @@ class ChatController(
      * Вывод читаем по мере поступления, чтобы было видно прогресс. Ошибки объясняем
      * человеческим языком: VPN, вход и подписка — самые частые причины.
      */
-    private fun sendViaAntigravity(prompt: String) {
+    private fun sendViaAntigravity(prompt: String, images: List<Block.Image> = emptyList()) {
         if (!linuxActive) {
             items += UiItem.Error("Режим Antigravity работает только в Linux: включи Linux в разделе «Проекты», затем в «Терминале» нажми «Установить Antigravity (бета)». Это бета-функция.")
             return
@@ -7275,8 +7373,19 @@ class ChatController(
             agLastInputTokens = 0
             items += UiItem.Notice("Контекст беседы Antigravity вырос до ${big / 1000} тыс. токенов: каждый шаг снова отправляет их модели и сжигает лимит. Начинаю новую беседу — если нужно, коротко повтори, что уже сделано.")
         }
+        // Фото сохраняем файлами в проект: agy откроет их инструментом чтения по пути из подсказки.
+        val photoNames = saveCliPhotos(images)
+        if (images.isNotEmpty()) {
+            consumeImages(images.size)
+            if (photoNames.size < images.size) {
+                items += UiItem.Notice("Часть фото не удалось сохранить в проект: прикреплено ${photoNames.size} из ${images.size}.")
+            }
+        }
+        val photoNote = PhotoAttach.agyNote(photoNames)
+        val fullPrompt = prompt.ifBlank { if (photoNames.isNotEmpty()) "Посмотри приложенное фото и опиши, что на нём." else prompt } +
+            (if (photoNote.isNotEmpty()) "\n\n" + photoNote else "")
         beginStats()
-        items += UiItem.User(prompt, 0, System.currentTimeMillis())
+        items += UiItem.User(prompt, images.size, System.currentTimeMillis())
         val reply = UiItem.Assistant(agWait, System.currentTimeMillis())
         items += reply
         agVerifyUrl = ""
@@ -7286,7 +7395,7 @@ class ChatController(
         startService()
         Notifier.clearAlert(app, tabNo)
         val at = items.indexOfFirst { it === reply }
-        val q = "'" + prompt.replace("'", "'\\''") + "'"
+        val q = "'" + fullPrompt.replace("'", "'\\''") + "'"
         // Флаги ставим до -p: сам agy просит не держать --output-format после промпта.
         // Продолжаем по id беседы: --continue взял бы последнюю беседу на машине, и два чата
         // на телефоне смешали бы контекст. stream-json даёт прогресс и id в каждом событии.
@@ -7763,7 +7872,8 @@ class ChatController(
     fun send(text: String, auto: Boolean = false) {
         if (!welcomeSeen) hideWelcome()
         val trimmed = text.trim()
-        if ((trimmed.isEmpty() && pendingImages.isEmpty()) || running) return
+        val images = pendingImages
+        if ((trimmed.isEmpty() && images.isEmpty()) || running) return
         // "!команда" — прямой shell мимо агента: вывод в чат, ничего не менять в истории модели.
         if (trimmed.startsWith("!") && !trimmed.startsWith("! ")) {
             runShellInline(trimmed.drop(1).trim())
@@ -7776,11 +7886,11 @@ class ChatController(
             val head = trimmed.takeWhile { !it.isWhitespace() }.lowercase()
             if (head !in appCmds) {
                 val expandedCmd = OpenCode2.expandCommand(trimmed, ocCommands + OpenCode2.extraCommands(ocExtraJson))
-                if (expandedCmd != null) { sendViaOpenCode(mentionExpand(expandedCmd), shown = trimmed); return }
+                if (expandedCmd != null) { sendViaOpenCode(mentionExpand(expandedCmd), shown = trimmed, images = images); return }
             }
         }
-        if (openCodeMode && trimmed.isNotEmpty() && !trimmed.startsWith("/")) { sendViaOpenCode(mentionExpand(extensions.expand(trimmed) ?: trimmed), shown = trimmed); return }
-        if (antigravityMode && trimmed.isNotEmpty() && !trimmed.startsWith("/")) { sendViaAntigravity(mentionExpand(extensions.expand(trimmed) ?: trimmed)); return }
+        if (openCodeMode && (trimmed.isNotEmpty() || images.isNotEmpty()) && !trimmed.startsWith("/")) { sendViaOpenCode(mentionExpand(extensions.expand(trimmed) ?: trimmed), shown = trimmed, images = images); return }
+        if (antigravityMode && (trimmed.isNotEmpty() || images.isNotEmpty()) && !trimmed.startsWith("/")) { sendViaAntigravity(mentionExpand(extensions.expand(trimmed) ?: trimmed), images = images); return }
         if (settings.apiKey.isBlank()) {
             items += UiItem.Error("Сначала укажи API-ключ в настройках (шестерёнка сверху).")
             return
@@ -7801,8 +7911,7 @@ class ChatController(
         if (auto) autoChain++ else autoChain = 0
         val planNote = if (planMode) "[РЕЖИМ ПЛАНА: пока ничего не меняй и не запускай. Изучи код (чтение, поиск), затем вызови present_plan с планом и жди одобрения.]\n\n" else ""
         limitHit = false
-        val images = pendingImages
-        pendingImages = emptyList()
+        consumeImages(images.size)
         items += UiItem.User(trimmed, images.size, System.currentTimeMillis())
         streamingIndex = null
         lastRunFailed = false

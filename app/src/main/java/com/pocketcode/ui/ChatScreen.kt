@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -551,10 +552,54 @@ fun ChatScreen(
                     } else null,
                 )
             }
-            if (vm.pendingImages.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Картинок приложено: ${vm.pendingImages.size}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-                    TextButton(onClick = { vm.removeImage(vm.pendingImages.lastIndex) }) { Text("Убрать последнюю") }
+            if (vm.attachingImages > 0 || vm.pendingImages.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (vm.attachingImages > 0) "Загружаю фото… осталось ${vm.attachingImages}"
+                            else "Фото приложено: ${vm.pendingImages.size} из ${PhotoAttach.MAX_PHOTOS} · ${PhotoAttach.modeHint(vm.antigravityMode, vm.openCodeMode)}",
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        if (vm.pendingImages.isNotEmpty()) {
+                            TextButton(onClick = { vm.clearImages() }) { Text("Убрать все") }
+                        }
+                    }
+                    if (vm.pendingImages.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            vm.pendingImages.forEachIndexed { i, img ->
+                                androidx.compose.runtime.key(i, img.data) {
+                                    val thumb = remember(img.data) {
+                                        runCatching {
+                                            val bytes = android.util.Base64.decode(img.data, android.util.Base64.DEFAULT)
+                                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                        }.getOrNull()
+                                    }
+                                    Box(Modifier.size(64.dp)) {
+                                        if (thumb != null) {
+                                            androidx.compose.foundation.Image(
+                                                bitmap = thumb,
+                                                contentDescription = "Прикреплённое фото ${i + 1}",
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
+                                            )
+                                        } else {
+                                            Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+                                        }
+                                        Box(
+                                            Modifier.align(Alignment.TopEnd).size(22.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                                .clickable { vm.removeImage(i) },
+                                            contentAlignment = Alignment.Center,
+                                        ) { Text("✕", style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             var modeMenu by remember { mutableStateOf(false) }
@@ -828,7 +873,7 @@ fun ChatScreen(
                     // а отправка 40dp, из-за чего они выглядели съехавшими.
                     IconButton(
                         onClick = { pickImage.launch("image/*") },
-                        enabled = !vm.running,
+                        enabled = !vm.running && vm.pendingImages.size < PhotoAttach.MAX_PHOTOS,
                         modifier = Modifier.size(44.dp),
                     ) { Icon(AppIcons.Image, contentDescription = "Прикрепить картинку", modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     androidx.compose.material3.TextField(
@@ -1546,7 +1591,7 @@ private fun ItemView(
                 Column(Modifier.fillMaxWidth()) {
                     SelectionContainer {
                         Text(
-                            (if (item.images > 0) "🖼 ×${item.images}\n" else "") + item.text,
+                            PhotoAttach.userLabel(item.images) + item.text,
                             color = if (ios) cs.onPrimary else cs.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         )

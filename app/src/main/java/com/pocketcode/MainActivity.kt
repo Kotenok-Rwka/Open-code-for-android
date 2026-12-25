@@ -824,15 +824,26 @@ class MainActivity : ComponentActivity() {
     private val pendingScreen = androidx.compose.runtime.mutableStateOf<String?>(null)
     private val pendingTask = androidx.compose.runtime.mutableStateOf<String?>(null)
 
+    /** Картинка ли это из «Поделиться»: если общий тип, смотрим тип файла. */
+    private fun isImageShare(intent: Intent, uri: android.net.Uri): Boolean {
+        if (intent.type.orEmpty().startsWith("image/")) return true
+        return runCatching { contentResolver.getType(uri) }.getOrNull().orEmpty().startsWith("image/")
+    }
+
     private fun handleIntent(intent: Intent?) {
         intent ?: return
         when (intent.action) {
             Intent.ACTION_SEND -> {
-                val type = intent.type.orEmpty()
-                if (type.startsWith("image/")) {
-                    @Suppress("DEPRECATION")
-                    (intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))?.let { controller.attachImage(it) }
-                }
+                @Suppress("DEPRECATION")
+                val stream = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+                if (stream != null && isImageShare(intent, stream)) controller.attachImage(stream)
+                intent.getStringExtra(Intent.EXTRA_TEXT)?.let { controller.incomingText = it }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                @Suppress("DEPRECATION")
+                val streams = intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM).orEmpty()
+                val imgs = streams.filter { isImageShare(intent, it) }
+                if (imgs.isNotEmpty()) controller.attachImages(imgs)
                 intent.getStringExtra(Intent.EXTRA_TEXT)?.let { controller.incomingText = it }
             }
             "com.pocketcode.OPEN_SCREEN" -> pendingScreen.value = intent.getStringExtra("screen")
