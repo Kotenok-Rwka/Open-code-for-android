@@ -7596,24 +7596,32 @@ class ChatController(
         }
     }
 
-    /** Превращает служебный блок QUESTIONS в последнем ответе в интерактивную карточку. */
+    /** Превращает служебные блоки QUESTIONS в ответах этого хода в интерактивные карточки. */
     private fun convertQuestionCards() {
-        val idx = items.indexOfLast { it is UiItem.Assistant }
-        if (idx < 0) return
-        val m = items[idx] as UiItem.Assistant
-        val parsed = parseQuestionCards(m.text) ?: return
-        val card = UiItem.Questions(
-            questions = parsed.questions.map { q ->
-                com.pocketcode.session.QuestionData(q.question, q.tag, q.options.map { com.pocketcode.session.QuestionOptionData(it.label, it.description) })
-            },
-            id = System.currentTimeMillis(),
-        )
-        // Вступление модели остаётся обычным сообщением, карточка встаёт сразу под ним.
-        if (parsed.cleanText.isNotBlank()) {
-            items[idx] = m.copy(text = parsed.cleanText)
-            items.add(idx + 1, card)
-        } else {
-            items[idx] = card
+        // Ответ OpenCode 2 может прийти несколькими частями: карточки делаем из всех частей после последнего сообщения пользователя.
+        val from = items.indexOfLast { it is UiItem.User } + 1
+        val found = (from until items.size).mapNotNull { i ->
+            val m = items.getOrNull(i) as? UiItem.Assistant ?: return@mapNotNull null
+            val parsed = parseQuestionCards(m.text) ?: return@mapNotNull null
+            Triple(i, m, parsed)
+        }
+        if (found.isEmpty()) return
+        var id = System.currentTimeMillis()
+        // С конца: вставка карточки не сдвигает индексы ещё не обработанных частей.
+        for ((idx, m, parsed) in found.asReversed()) {
+            val card = UiItem.Questions(
+                questions = parsed.questions.map { q ->
+                    com.pocketcode.session.QuestionData(q.question, q.tag, q.options.map { com.pocketcode.session.QuestionOptionData(it.label, it.description) })
+                },
+                id = id++,
+            )
+            // Вступление модели остаётся обычным сообщением, карточка встаёт сразу под ним.
+            if (parsed.cleanText.isNotBlank()) {
+                items[idx] = m.copy(text = parsed.cleanText)
+                items.add(idx + 1, card)
+            } else {
+                items[idx] = card
+            }
         }
         questionPopupDismissed = null
         persist()
@@ -7630,16 +7638,18 @@ class ChatController(
         questionPopupDismissed = (items.getOrNull(index) as? UiItem.Questions)?.id
     }
 
-    /** Неотвеченная карточка вопросов для всплывающего окна: индекс в ленте и сама карточка. */
+    /** Неотвеченная карточка вопросов для всплывающего окна: сначала самая ранняя, чтобы вопросы шли постранично. */
     fun pendingQuestionCard(): Pair<Int, UiItem.Questions>? {
-        val idx = items.indexOfLast { it is UiItem.Questions }
-        val card = (items.getOrNull(idx) as? UiItem.Questions) ?: return null
-        if (card.done || card.index >= card.questions.size) return null
-        if (card.id != 0L && card.id == questionPopupDismissed) return null
-        return idx to card
+        for ((i, it) in items.withIndex()) {
+            if (it !is UiItem.Questions) continue
+            if (it.done || it.index >= it.questions.size) continue
+            if (it.id != 0L && it.id == questionPopupDismissed) continue
+            return i to it
+        }
+        return null
     }
 
-    /** Ответ в карточке: сохраняем выбор и отправляем его модели как сообщение пользователя. */
+    /** Ответ в карточке: сохраняем выбор; когда отвечены все карточки вопроса, отправляем всё одним сообщением. */
     fun answerQuestionCards(index: Int, answers: List<Pair<String, String>>) {
         val card = items.getOrNull(index) as? UiItem.Questions ?: return
         val updated = card.copy(
@@ -7650,7 +7660,11 @@ class ChatController(
         items[index] = updated
         persist()
         if (!updated.done) return
-        val text = questionAnswerText(updated.answers.map { it.question to it.answer })
+        // Есть ещё неотвеченные карточки — сначала пройдём их, потом отправим все ответы вместе.
+        if (items.any { it is UiItem.Questions && !it.done && it.index < it.questions.size }) return
+        val from = items.indexOfLast { it is UiItem.User } + 1
+        val all = items.drop(from).filterIsInstance<UiItem.Questions>().flatMap { c -> c.answers.map { it.question to it.answer } }
+        val text = questionAnswerText(all.ifEmpty { updated.answers.map { it.question to it.answer } })
         // Агент ещё работает — ответ не теряется, а уходит сразу после завершения хода.
         if (running) queuedAnswer = text else send(text, auto = true)
     }

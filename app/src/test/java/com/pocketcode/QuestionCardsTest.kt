@@ -66,6 +66,35 @@ class QuestionCardsTest {
     }
 
     @Test
+    fun parsesSeveralQuestionBlocksIntoOneCard() {
+        val text = """
+            Нужно уточнить пару вещей.
+            QUESTIONS
+            TAG: Стек
+            Q: Язык?
+            - Kotlin
+            - Java
+            /QUESTIONS
+            И ещё одно.
+            ВОПРОСЫ
+            Q: Среда?
+            - Android
+            - Desktop
+            /QUESTIONS
+        """.trimIndent()
+        val parsed = parseQuestionCards(text)
+        assertNotNull(parsed)
+        assertEquals(2, parsed!!.questions.size)
+        assertEquals("Язык?", parsed.questions[0].question)
+        assertEquals("Стек", parsed.questions[0].tag)
+        assertEquals("Среда?", parsed.questions[1].question)
+        assertTrue(parsed.cleanText.contains("Нужно уточнить"))
+        assertTrue(parsed.cleanText.contains("И ещё одно."))
+        assertFalse(parsed.cleanText.contains("QUESTIONS"))
+        assertFalse(parsed.cleanText.contains("ВОПРОСЫ"))
+    }
+
+    @Test
     fun ignoresPlainText() {
         assertNull(parseQuestionCards("Какой стек выбрать?"))
     }

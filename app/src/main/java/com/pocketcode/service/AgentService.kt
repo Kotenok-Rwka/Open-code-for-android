@@ -19,6 +19,8 @@ class AgentService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private val handler = Handler(Looper.getMainLooper())
+    /** Момент начала работы агента: от него считаем длительность, а не минуту текущего часа. */
+    private var workStartedAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,8 +68,7 @@ class AgentService : Service() {
 
     /** Android требует вызвать startForeground после каждого startForegroundService, даже если сервис тут же остановится. */
     private fun goForeground() {
-        val mins = (System.currentTimeMillis() / 60000) % 60
-        val notification = Notifier.working(this, "Агент работает · $mins мин")
+        val notification = Notifier.working(this, "Агент работает · ${elapsedText(System.currentTimeMillis())}")
         // startForeground — жёсткое требование Android 8+: если он не вызовется,
         // система убивает процесс с RemoteServiceException. Негарантированный вызов здесь недопустим.
         if (Build.VERSION.SDK_INT >= 29) {
@@ -78,13 +79,26 @@ class AgentService : Service() {
         }
     }
 
+    /** Длительность работы: «45 с» в первую минуту, дальше «52 мин», «1 ч 5 мин». */
+    internal fun elapsedText(now: Long): String {
+        if (workStartedAt <= 0L) return "только что"
+        val sec = ((now - workStartedAt) / 1000).coerceAtLeast(0)
+        return when {
+            sec < 60 -> "$sec с"
+            sec < 3600 -> "${sec / 60} мин"
+            else -> "${sec / 3600} ч ${(sec % 3600) / 60} мин"
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        goForeground()
         if (intent?.action == Notifier.ACTION_STOP) {
+            goForeground()
             (application as PocketCodeApp).tabs.forEach { it.stop() }
             stopSelf()
             return START_NOT_STICKY
         }
+        if (workStartedAt <= 0L) workStartedAt = System.currentTimeMillis()
+        goForeground()
         handler.removeCallbacks(heartbeat)
         handler.postDelayed(heartbeat, HEARTBEAT_MS)
         // intent == null — сервис подняла система после убийства процесса. Без этого
@@ -95,6 +109,7 @@ class AgentService : Service() {
     }
 
     override fun onDestroy() {
+        workStartedAt = 0L
         handler.removeCallbacks(heartbeat)
         wakeLock?.let { if (it.isHeld) it.release() }
         runCatching { wifiLock?.let { if (it.isHeld) it.release() } }
