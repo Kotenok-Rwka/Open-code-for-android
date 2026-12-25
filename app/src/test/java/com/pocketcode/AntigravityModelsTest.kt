@@ -265,6 +265,49 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun keepsStreamedAnswerWhenResultResponseIsEmpty() {
+        // Реальный случай: ответ уже пришёл в потоке (agent_response), а в result.response пусто.
+        assertEquals("Готово", AntigravityCli.pickAnswer("", "Готово", "", true))
+        assertEquals("из потока", AntigravityCli.pickAnswer(null, "из потока", "сырой текст", false))
+        assertEquals("из result", AntigravityCli.pickAnswer("из result", "из потока", "", true))
+        assertEquals("сырой текст", AntigravityCli.pickAnswer("", "", "сырой текст", true))
+        assertEquals("", AntigravityCli.pickAnswer("", "", "ошибка", false))
+    }
+
+    @Test
+    fun parsesStepMetaUsageSubagentAndDenied() {
+        val step = AntigravityCli.parseEvent("""{"event":"step_update","step_update":{"step_index":7,"state":"DONE","step_type":"agent_response","text_delta":"Hi","duration_seconds":2.5,"usage":{"input_tokens":100,"output_tokens":20,"thinking_tokens":7}}}""")!!
+        assertEquals(7, step.stepIndex)
+        assertEquals(2.5, step.durationSeconds, 0.001)
+        assertEquals(100, step.inputTokens)
+        assertEquals(20, step.outputTokens)
+        assertEquals(7, step.thinkingTokens)
+        val sub = AntigravityCli.parseEvent("""{"event":"step_update","step_update":{"step_type":"subagent","state":"DONE","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"type_name":"research","role":"Alpha"}]}}}""")!!
+        assertTrue(sub.toolDetail.contains("research") && sub.toolDetail.contains("Alpha"))
+        val denied = AntigravityCli.parseEvent("""{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"RunCommand"}]}}""")!!
+        assertEquals(listOf("command"), denied.deniedActions)
+        assertTrue(AntigravityCli.deniedHint(denied.deniedActions)!!.contains("command"))
+        val textField = AntigravityCli.parseEvent("""{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"agent_response","text":"кусок"}}""")!!
+        assertEquals("кусок", textField.textDelta)
+    }
+
+    @Test
+    fun parsesAgentsAndDropsUnknownExtraFlags() {
+        val out = listOf("Error: not signed in", "reviewer\tReviewer — code review", "helper", "helper\tDup").joinToString("\n")
+        assertEquals(listOf("reviewer", "helper"), AntigravityCli.parseAgents(out))
+        val flags = AntigravityCli.RUN_FLAGS + "--effort high --agent reviewer --settings '{\"modelProvider\":\"gemini\"}' "
+        val noEffort = AntigravityCli.nextRunFlags(flags, "Error: unknown flag: --effort")
+        assertTrue(noEffort.contains("--agent reviewer") && !noEffort.contains("--effort"))
+        val noAgent = AntigravityCli.nextRunFlags(flags, "flag provided but not defined: -agent")
+        assertTrue(noAgent.contains("--effort high") && !noAgent.contains("--agent"))
+        val noSettings = AntigravityCli.nextRunFlags(flags, "unknown flag: --settings")
+        assertTrue(noSettings.contains("--effort high") && !noSettings.contains("--settings"))
+        assertEquals("45 с", AntigravityCli.elapsed(45))
+        assertEquals("2 мин 10 с", AntigravityCli.elapsed(130))
+        assertEquals("1 ч 5 мин", AntigravityCli.elapsed(3900))
+    }
+
+    @Test
     fun unlockerNoteNamesSourceAndLimits() {
         assertTrue(AgUnlocker.NOTE.contains("github.com/confeden/Antigravity"))
         assertTrue(AgUnlocker.LINK.startsWith("https://github.com/confeden/Antigravity"))

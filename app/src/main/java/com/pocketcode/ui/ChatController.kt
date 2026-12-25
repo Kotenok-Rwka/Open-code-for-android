@@ -4632,6 +4632,94 @@ class ChatController(
         persist()
     }
 
+    /** Глубина размышлений Antigravity: флаг `--effort` (low…max). Пусто — как решит agy. */
+    var agEffort by mutableStateOf(settingsStore.rawGet("agEffort").orEmpty())
+        private set
+    fun setAgEffortValue(v: String) {
+        val t = v.trim().lowercase()
+        agEffort = if (t in AntigravityCli.EFFORTS) t else ""
+        settingsStore.rawPut("agEffort", agEffort)
+    }
+
+    /** Свой агент Antigravity из `agy agents`: флаг `--agent`. Пусто — основной агент. */
+    var agAgent by mutableStateOf(settingsStore.rawGet("agAgent").orEmpty())
+        private set
+    fun setAgAgentValue(v: String) {
+        agAgent = v.trim()
+        settingsStore.rawPut("agAgent", agAgent)
+    }
+    var agAgentList by mutableStateOf<List<String>>(emptyList())
+        private set
+    var agAgentsBusy by mutableStateOf(false)
+        private set
+    var agAgentsNote by mutableStateOf("")
+        private set
+
+    /** Список своих агентов из `agy agents` для окна настроек Antigravity. */
+    fun loadAgAgents() {
+        if (agAgentsBusy || !linuxActive) return
+        agAgentsBusy = true
+        agAgentsNote = ""
+        scope.launch {
+            val raw = runCatching {
+                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy agents 2>&1", 60)
+            }.getOrDefault("")
+            agAgentList = AntigravityCli.parseAgents(raw)
+            agAgentsNote = if (agAgentList.isEmpty()) {
+                raw.lines().firstOrNull { it.isNotBlank() }?.trim()?.take(200)
+                    ?: "Своих агентов нет: добавь файл в .agents/agents/<имя>.md"
+            } else ""
+            agAgentsBusy = false
+        }
+    }
+
+    /** Ключ Gemini API для Antigravity: agy идёт напрямую в Gemini API, VPN не нужен. */
+    var agGeminiKey by mutableStateOf(settingsStore.rawGet("agGeminiKey").orEmpty())
+        private set
+    var agGemini by mutableStateOf(settingsStore.rawGet("agGemini") == "1")
+        private set
+    fun setAgGeminiKeyValue(v: String) {
+        agGeminiKey = v.trim()
+        settingsStore.rawPut("agGeminiKey", agGeminiKey)
+    }
+    fun setAgGeminiValue(v: Boolean) {
+        agGemini = v
+        settingsStore.rawPut("agGemini", if (v) "1" else "0")
+    }
+
+    /** MCP-серверы Antigravity (`agy mcp list`). */
+    var agMcpText by mutableStateOf("")
+        private set
+    var agMcpBusy by mutableStateOf(false)
+        private set
+    fun loadAgMcp() {
+        if (agMcpBusy || !linuxActive) return
+        agMcpBusy = true
+        scope.launch {
+            agMcpText = runCatching {
+                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy mcp list 2>&1 | head -c 1200", 60)
+            }.getOrDefault("не удалось запустить agy mcp list").trim().ifBlank { "MCP-серверы не настроены. Добавить: agy mcp add <имя> <команда>" }
+            agMcpBusy = false
+        }
+    }
+
+    /** Лимиты Antigravity (`agy usage`). */
+    var agUsageText by mutableStateOf("")
+        private set
+    var agUsageBusy by mutableStateOf(false)
+        private set
+    fun loadAgUsage() {
+        if (agUsageBusy || !linuxActive) return
+        agUsageBusy = true
+        agUsageText = "Проверяю лимиты…"
+        scope.launch {
+            agUsageText = runCatching {
+                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy usage 2>&1 | head -c 1200", 60)
+            }.getOrDefault("не удалось запустить agy usage").trim().ifBlank { "agy ничего не ответил про лимиты (нужна версия 1.5.22 или новее)." }
+            agUsageBusy = false
+        }
+    }
+
     /**
      * Состояние Antigravity для диалога при выборе режима: "" — не проверяли, "checking",
      * "no_linux", "no_install", "no_login", "ok", "unknown" (старый agy без --status).
@@ -7035,6 +7123,7 @@ class ChatController(
             return
         }
         if (currentId == null) currentId = UUID.randomUUID().toString()
+        beginStats()
         items += UiItem.User(prompt, 0, System.currentTimeMillis())
         val reply = UiItem.Assistant(agWait, System.currentTimeMillis())
         items += reply
@@ -7054,10 +7143,18 @@ class ChatController(
         // Модель из списка `agy models`; без выбора agy берёт модель по умолчанию.
         val model = agModel?.filter { it.isLetterOrDigit() || it in "-_./:" }?.takeIf { it.isNotEmpty() }
             ?.let { "--model " + it + " " } ?: ""
+        // Доп. настройки Antigravity: глубина размышлений, свой агент, прямой Gemini API.
+        val effortFlag = agEffort.takeIf { it in AntigravityCli.EFFORTS }?.let { "--effort $it " } ?: ""
+        val agentFlag = agAgent.trim().takeIf { it.isNotEmpty() && it.all { c -> c.isLetterOrDigit() || c in "-_." } }
+            ?.let { "--agent $it " } ?: ""
+        val useGemini = agGemini && agGeminiKey.isNotBlank()
+        val geminiFlag = if (useGemini) "--settings '{\"modelProvider\":\"gemini\"}' " else ""
+        val geminiEnv = if (useGemini) "export GEMINI_API_KEY='" + agGeminiKey.replace("'", "") + "'; " else ""
         // Инструменты agy в headless-режиме по умолчанию отклоняются, и агент может ходить по кругу.
         // Поэтому включаем авто-разрешение и предел времени; старый agy без этих флагов — повтор без них.
         fun agCommand(flags: String): String =
-            proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + model + resume + "-p " + q
+            geminiEnv + proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + model + resume + "-p " + q
+        AppLog.log("AGY", "запрос: модель=${agModel ?: "по умолчанию"}, глубина=${agEffort.ifEmpty { "авто" }}, агент=${agAgent.ifEmpty { "основной" }}, провайдер=${if (useGemini) "gemini" else "antigravity"}, беседа=${agConversationId ?: "новая"}")
         val myRun = ++runId
         job = scope.launch {
             var proc: Process? = null
@@ -7065,20 +7162,27 @@ class ChatController(
             suspend fun waitExit(p: Process, sec: Long): Boolean = withContext(Dispatchers.IO) {
                 runCatching { p.waitFor(sec, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
             }
+            val runStart = System.currentTimeMillis()
+            var stepLog: List<String> = emptyList()
+            var totalSteps = 0
+            var totalIn = 0
+            var totalOut = 0
             try {
                 withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
                 val raw = StringBuilder()
                 val shown = StringBuilder()
+                var plain = StringBuilder()
                 var answer: String? = null
                 var convId: String? = null
                 var evError: String? = null
+                var denied: List<String> = emptyList()
                 var code = -1
                 var timeoutMsg: String? = null
-                var flags = AntigravityCli.RUN_FLAGS
+                var flags = AntigravityCli.RUN_FLAGS + effortFlag + agentFlag + geminiFlag
                 var attempt = 0
                 while (true) {
-                    raw.setLength(0); shown.setLength(0)
-                    answer = null; convId = null; evError = null; code = -1; timeoutMsg = null
+                    raw.setLength(0); shown.setLength(0); plain = StringBuilder()
+                    answer = null; convId = null; evError = null; denied = emptyList(); code = -1; timeoutMsg = null
                     // Повтор запуска с другими флагами: возвращаем заглушку вместо старого прогресса.
                     if (attempt > 0) withContext(Dispatchers.Main) {
                         if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
@@ -7086,7 +7190,37 @@ class ChatController(
                         }
                     }
                     var lastPaint = 0L
-                    var status = ""
+                    var status = "запуск agy…"
+                    var steps = 0
+                    var tokIn = 0
+                    var tokOut = 0
+                    var tokThink = 0
+                    val stepLines = ArrayDeque<String>()
+                    fun addStep(s: String) {
+                        stepLines.addLast(s)
+                        while (stepLines.size > 5) stepLines.removeFirst()
+                    }
+                    fun timeText(): String = AntigravityCli.elapsed((System.currentTimeMillis() - runStart) / 1000)
+                    fun statusBlock(): String {
+                        val head = "⏳ Antigravity · " + timeText() + (if (attempt > 0) " · попытка ${attempt + 1}" else "") +
+                            (if (steps > 0) " · шагов $steps" else "")
+                        val lines = ArrayList<String>()
+                        if (status.isNotEmpty()) lines += status
+                        lines += stepLines
+                        return (listOf(head) + lines).joinToString("\n")
+                    }
+                    suspend fun paint(force: Boolean = false) {
+                        val now = System.currentTimeMillis()
+                        if (!force && now - lastPaint < 700) return
+                        lastPaint = now
+                        val clean = ansi.replace(shown.toString(), "").trim()
+                        val txt = listOf(clean, statusBlock()).filter { it.isNotEmpty() }.joinToString("\n\n")
+                        withContext(Dispatchers.Main) {
+                            if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
+                                items[at] = UiItem.Assistant(txt, System.currentTimeMillis())
+                            }
+                        }
+                    }
                     // Инструмент может долго молчать (сборка, тесты), поэтому ждём без событий 10 мин;
                     // agy сам ограничен --print-timeout 10m, а общий предел PocketCode — 16 мин.
                     val idleMs = 10 * 60_000L
@@ -7115,67 +7249,119 @@ class ChatController(
                             lines.offer(end)
                         }
                     }.apply { isDaemon = true; name = "agy-reader"; start() }
-                    suspend fun paint() {
-                        val now = System.currentTimeMillis()
-                        if (now - lastPaint < 700) return
-                        lastPaint = now
-                        val clean = ansi.replace(shown.toString(), "").trim()
-                        val txt = listOf(clean, status).filter { it.isNotEmpty() }.joinToString("\n\n").ifBlank { agWait }
-                        withContext(Dispatchers.Main) {
-                            if (at >= 0 && at < items.size) items[at] = UiItem.Assistant(txt)
+                    val startedAt = System.currentTimeMillis()
+                    // Живой таймер: даже если agy молчит, видно, что он работает, и сколько уже идёт.
+                    val beat = launch {
+                        while (true) {
+                            kotlinx.coroutines.delay(1000)
+                            val el = AntigravityCli.elapsed((System.currentTimeMillis() - runStart) / 1000)
+                            val st = status.removePrefix("⏳ Antigravity: ").trimEnd('…').trim()
+                            withContext(Dispatchers.Main) {
+                                runStats = "Antigravity · $el" + (if (steps > 0) " · шагов $steps" else "") +
+                                    (if (tokIn + tokOut > 0) " · вход $tokIn · выход $tokOut" else "")
+                                liveThought = "Antigravity: " + st.ifEmpty { "работает" } + " · $el"
+                            }
+                            paint(force = true)
+                            runCatching { Notifier.updateWorking(app, "Antigravity · $el" + (if (st.isNotEmpty()) " · $st" else "")) }
                         }
                     }
-                    val startedAt = System.currentTimeMillis()
                     var lastEventAt = startedAt
                     var gotResult = false
-                    while (true) {
-                        val now = System.currentTimeMillis()
-                        val leftTotal = totalMs - (now - startedAt)
-                        if (leftTotal <= 0) {
-                            timeoutMsg = "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен."
-                            break
-                        }
-                        val waitMs = minOf(idleMs - (now - lastEventAt), leftTotal).coerceAtLeast(1)
-                        val item = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                            lines.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-                        }
-                        if (item == null) {
-                            timeoutMsg = if (System.currentTimeMillis() - lastEventAt >= idleMs)
-                                "Antigravity не отвечал ${idleMs / 60_000} мин — запрос остановлен."
-                            else "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен."
-                            break
-                        }
-                        if (item === end) break
-                        val line = item as String
-                        raw.append(line).append('\n')
-                        // Ограничиваем память, если agy долго сыплет выводом.
-                        if (raw.length > 400_000) raw.delete(0, raw.length - 400_000)
-                        lastEventAt = System.currentTimeMillis()
-                        val ev = AntigravityCli.parseEvent(line) ?: continue
-                        ev.conversationId?.let { convId = it }
-                        if (ev.textDelta.isNotEmpty()) {
-                            shown.append(ev.textDelta)
-                            if (shown.length > 200_000) shown.delete(0, shown.length - 200_000)
-                            status = ""
-                            paint()
-                        }
-                        ev.answer?.let { answer = it }
-                        ev.error?.let { evError = it }
-                        when {
-                            ev.stepType == "tool" && ev.state == "ACTIVE" -> {
-                                status = AntigravityCli.progressLine(ev.toolName, ev.toolDetail)
+                    try {
+                        while (true) {
+                            val now = System.currentTimeMillis()
+                            val leftTotal = totalMs - (now - startedAt)
+                            if (leftTotal <= 0) {
+                                timeoutMsg = "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен."
+                                break
+                            }
+                            val waitMs = minOf(idleMs - (now - lastEventAt), leftTotal).coerceAtLeast(1)
+                            val item = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                                lines.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            }
+                            if (item == null) {
+                                timeoutMsg = if (System.currentTimeMillis() - lastEventAt >= idleMs)
+                                    "Antigravity не отвечал ${idleMs / 60_000} мин — запрос остановлен."
+                                else "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен."
+                                break
+                            }
+                            if (item === end) break
+                            val line = item as String
+                            raw.append(line).append('\n')
+                            // Ограничиваем память, если agy долго сыплет выводом.
+                            if (raw.length > 400_000) raw.delete(0, raw.length - 400_000)
+                            lastEventAt = System.currentTimeMillis()
+                            val ev = AntigravityCli.parseEvent(line)
+                            if (ev == null) {
+                                // Строки не из JSON-потока (предупреждения, текст ошибок): сохраняем как запасной вывод.
+                                if (line.isNotBlank()) {
+                                    plain.append(line).append('\n')
+                                    if (plain.length > 200_000) plain.delete(0, plain.length - 200_000)
+                                    val low = line.trim().lowercase()
+                                    if (!low.startsWith("warning:") && !low.contains("qemu")) {
+                                        val short = line.trim().take(100)
+                                        if (stepLines.lastOrNull() != "… $short") addStep("… $short")
+                                        paint()
+                                    }
+                                }
+                                continue
+                            }
+                            ev.conversationId?.let { convId = it }
+                            if (ev.stepIndex >= 0) steps = maxOf(steps, ev.stepIndex + 1)
+                            if (ev.state == "DONE" && ev.inputTokens > 0) {
+                                tokIn = ev.inputTokens; tokOut = ev.outputTokens; tokThink = ev.thinkingTokens
+                            }
+                            if (ev.deniedActions.isNotEmpty()) denied = ev.deniedActions
+                            if (ev.textDelta.isNotEmpty()) {
+                                shown.append(ev.textDelta)
+                                if (shown.length > 200_000) shown.delete(0, shown.length - 200_000)
+                                if (ev.stepType == "agent_response") status = "✍️ Antigravity пишет ответ…"
                                 paint()
                             }
-                            ev.stepType == "tool" && ev.state != "ACTIVE" && status.isNotEmpty() -> status = ""
-                            ev.stepType.isNotEmpty() && ev.stepType != "agent_response" && ev.stepType != "tool" &&
-                                ev.state == "ACTIVE" && status.isEmpty() -> {
-                                status = "⏳ Antigravity работает…"
-                                paint()
+                            ev.answer?.let { answer = it }
+                            ev.error?.let { evError = it }
+                            when {
+                                ev.stepType == "tool" && ev.state == "ACTIVE" -> {
+                                    status = AntigravityCli.progressLine(ev.toolName, ev.toolDetail)
+                                    addStep("⚙️ " + ev.toolName.ifBlank { "инструмент" } + (if (ev.toolDetail.isNotBlank()) " — " + ev.toolDetail else ""))
+                                    AppLog.log("AGY", "шаг ${ev.stepIndex}: ${ev.toolName} ${ev.toolDetail}".take(300))
+                                    paint()
+                                }
+                                ev.stepType == "tool" && ev.state != "ACTIVE" -> {
+                                    val dur = if (ev.durationSeconds > 0) " · " + "%.1f".format(java.util.Locale.ROOT, ev.durationSeconds) + " с" else ""
+                                    val mark = if (ev.state == "ERROR") "⚠️" else "✅"
+                                    val lastLine = stepLines.lastOrNull()
+                                    if (lastLine != null && ev.toolName.isNotBlank() && lastLine.contains(ev.toolName)) stepLines.removeLast()
+                                    addStep(mark + " " + ev.toolName.ifBlank { "инструмент" } + (if (ev.toolDetail.isNotBlank()) " — " + ev.toolDetail else "") + dur)
+                                    status = "модель отвечает…"
+                                    paint()
+                                }
+                                ev.stepType == "subagent" -> {
+                                    addStep("🤖 подагент" + (if (ev.toolDetail.isNotBlank()) ": " + ev.toolDetail else ""))
+                                    status = "подагент работает…"
+                                    AppLog.log("AGY", "шаг ${ev.stepIndex}: подагент ${ev.toolDetail}".take(300))
+                                    paint()
+                                }
+                                ev.stepType == "agent_response" && ev.state == "DONE" && ev.inputTokens > 0 -> {
+                                    addStep("🧠 ответ: вход ${ev.inputTokens} · выход ${ev.outputTokens} · мысли ${ev.thinkingTokens}")
+                                    status = ""
+                                    paint()
+                                }
+                                ev.stepType.isNotEmpty() && ev.stepType != "agent_response" && ev.stepType != "tool" &&
+                                    ev.state == "ACTIVE" -> {
+                                    status = "⏳ Antigravity работает…"
+                                    paint()
+                                }
                             }
+                            if (ev.done) { gotResult = true; break }
                         }
-                        if (ev.done) { gotResult = true; break }
+                    } finally {
+                        beat.cancel()
                     }
                     reader.interrupt()
+                    stepLog = stepLines.toList()
+                    totalSteps = steps
+                    if (tokIn + tokOut > 0) { totalIn = tokIn; totalOut = tokOut }
                     if (gotResult) {
                         // agy в stream-json может остаться жить после result и ждать ввод: не ждём его.
                         if (!waitExit(p, 2)) p.destroyForcibly()
@@ -7183,7 +7369,7 @@ class ChatController(
                     } else {
                         code = if (waitExit(p, 5)) runCatching { p.exitValue() }.getOrDefault(0) else { p.destroyForcibly(); -1 }
                     }
-                    if (timeoutMsg == null && code != 0 && flags.isNotEmpty() && attempt < 2) {
+                    if (timeoutMsg == null && code != 0 && flags.isNotEmpty() && attempt < 3) {
                         val nextFlags = AntigravityCli.nextRunFlags(flags, raw.toString())
                         if (nextFlags != flags) {
                             attempt++
@@ -7194,7 +7380,21 @@ class ChatController(
                     }
                     break
                 }
-                val body = ansi.replace((answer ?: shown.toString()).trim(), "").trim()
+                // Финальный ответ: response из result, иначе уже полученный текст шагов, иначе
+                // строки не из JSON (если код 0 и ошибок нет). Раньше пустой response считался
+                // ошибкой «без ответа», даже когда весь ответ уже пришёл в потоке.
+                val okRun = code == 0 && evError.isNullOrBlank()
+                val shownClean = ansi.replace(shown.toString(), "").trim()
+                val plainClean = ansi.replace(plain.toString(), "").trim()
+                val body = ansi.replace(
+                    AntigravityCli.pickAnswer(answer, shownClean, plainClean, okRun),
+                    "",
+                ).trim()
+                val totalSec = (System.currentTimeMillis() - runStart) / 1000
+                val totalEl = AntigravityCli.elapsed(totalSec)
+                runStats = "Antigravity · $totalEl" + (if (totalSteps > 0) " · шагов $totalSteps" else "") +
+                    (if (totalIn + totalOut > 0) " · вход $totalIn · выход $totalOut" else "")
+                AppLog.log("AGY", "итог: ${totalEl}, код=$code, шагов=$totalSteps, ответ=${body.length} симв." + (if (evError != null) ", ошибка=${evError.take(150)}" else ""))
                 // Id запоминаем в этом чате: следующий запрос продолжится именно эту беседу.
                 val gotId = convId
                 if (gotId != null) {
@@ -7234,14 +7434,18 @@ class ChatController(
                         if (verifyLink.isNotBlank()) agVerifyUrl = verifyLink
                     }
                     val linkNote = if (verifyLink.isNotBlank()) "\n\nСсылка для подтверждения:\n" + verifyLink else ""
-                    val rawTail = ansi.replace(raw.toString(), "").trim().takeLast(1200)
+                    val rawNoJson = ansi.replace(raw.toString(), "").lines()
+                        .filterNot { it.trimStart().startsWith("{") }.joinToString("\n").trim().takeLast(1200)
+                    val rawTail = rawNoJson.ifBlank { ansi.replace(raw.toString(), "").trim().takeLast(1200) }
                     val shownErr = (body.ifBlank { evError.orEmpty() }).takeLast(1200)
                         .ifBlank { rawTail }
                         .ifBlank { "(пусто)" }
+                    val stepNote = if (stepLog.isNotEmpty()) "\n\nШаги agy:\n" + stepLog.joinToString("\n") else ""
+                    val deniedText = AntigravityCli.deniedHint(denied)
                     val text = if (timeoutMsg != null) {
                         timeoutMsg + "\n\n" + (verify ?: region ?: clientElig ?: imm ?:
                             "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.") +
-                            linkNote + "\n\nВывод agy:\n" + agClean(shown.toString()).takeLast(1200).ifBlank { rawTail.ifBlank { "(пусто)" } }
+                            stepNote + linkNote + "\n\nВывод agy:\n" + agClean(shown.toString()).takeLast(1200).ifBlank { rawTail.ifBlank { "(пусто)" } }
                     } else {
                         val proxyNote = if (netProxy.isNotBlank()) "\n\n⚠ В «Настройки OpenCode → HTTP-прокси» задан прокси " +
                             netProxy.replace(Regex("//[^@/]*@"), "//***@") +
@@ -7257,19 +7461,23 @@ class ChatController(
                             verify != null -> "Antigravity: Google требует подтвердить аккаунт (Verification Required).\n\n" + verify +
                                 (if (verifyLink.isNotBlank()) linkNote
                                 else "\n\nСсылка не нашлась в выводе и логе agy. Нажми в Терминале «Antigravity: войти» — agy покажет ссылку проверки.") +
-                                "\n\nВывод agy:\n" + shownErr
+                                stepNote + "\n\nВывод agy:\n" + shownErr
                             region != null -> "Antigravity не пускает из твоего региона (ошибка сервера Google).\n\n" + region + proxyNote +
-                                "\n\n" + ipInfo +
+                                "\n\n" + ipInfo + stepNote +
                                 "\n\nВывод agy:\n" + shownErr
                             clientElig != null -> "Antigravity: agy отказал по своей клиентской проверке («not eligible … not available in your location»). Это не ответ сервера, поэтому VPN и регион аккаунта ни при чём: патч AI Unlocker не действует на запускаемый файл agy.\n\n" + clientElig + proxyNote +
-                                "\n\nВывод agy:\n" + shownErr
+                                stepNote + "\n\nВывод agy:\n" + shownErr
                             imm != null -> "agy не запускается на этом процессоре (Illegal instruction).\n\n" + imm +
-                                "\n\nВывод:\n" + shownErr
-                            else -> (if (code == 0) "Antigravity завершил запрос без ответа." else "Antigravity завершился с кодом $code.") + "\n\n💡 Это бета-функция. Проверь по порядку: " +
+                                stepNote + "\n\nВывод:\n" + shownErr
+                            deniedText != null -> "Antigravity не выполнил запрос: инструменты заблокированы правами.\n\n" + deniedText +
+                                stepNote + "\n\nВывод:\n" + shownErr
+                            else -> (if (code == 0) "Antigravity завершил запрос без ответа." else "Antigravity завершился с кодом $code.") +
+                                stepNote + "\n\n💡 Это бета-функция. Проверь по порядку: " +
                                 "1) VPN включён, страна выхода поддерживается Google; " +
                                 "2) выполнен вход: Терминал → «Antigravity: войти»; " +
                                 "3) модель из списка доступна твоему аккаунту (на бесплатном плане выбора модели нет); " +
-                                "4) CLI установлен: Терминал → «Установить Antigravity (бета)».\n\nВывод:\n" + shownErr
+                                "4) CLI установлен: Терминал → «Установить Antigravity (бета)». " +
+                                "Подробности шагов — в «Ещё → Диагностика» (метка AGY).\n\nВывод:\n" + shownErr
                         }) + (if (lostConv) "\n\nБеседа на стороне Antigravity не найдена: следующий запрос начнёт новую." else "")
                     }
                     items += UiItem.Error(text)
@@ -7289,6 +7497,7 @@ class ChatController(
                 throw e
             } catch (e: Throwable) {
                 lastRunFailed = true
+                AppLog.log("AGY", "ошибка запуска: ${e.message ?: e}")
                 if (at >= 0 && at < items.size && items[at] is UiItem.Assistant &&
                     agClean((items[at] as UiItem.Assistant).text).isEmpty()) items.removeAt(at)
                 items += UiItem.Error("Не удалось запустить Antigravity: ${e.message ?: e}")

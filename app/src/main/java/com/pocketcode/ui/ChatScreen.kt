@@ -561,6 +561,7 @@ fun ChatScreen(
             var agWarn by remember { mutableStateOf(false) }
             var agSetup by remember { mutableStateOf(false) }
             var agRegion by remember { mutableStateOf(false) }
+            var agSettings by remember { mutableStateOf(false) }
             Row(
                 Modifier.fillMaxWidth().tourAnchor("quick").horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -607,6 +608,7 @@ fun ChatScreen(
                 } else if (vm.antigravityMode) {
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { modelDraft = vm.agModel.orEmpty(); vm.loadAgModels(); dlg = "agmodel" }, label = { Text(vm.agModel ?: "модель по умолчанию", maxLines = 1) }, leadingIcon = { Icon(AppIcons.Cpu, null, Modifier.size(16.dp)) })
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenTerminal, label = { Text("agy · бета") })
+                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { agSettings = true }, label = { Text("Настройки") })
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { agRegion = true }, label = { Text("Регион") })
                 } else {
                     val active = vm.profiles.firstOrNull { it.id == vm.activeProfileId }
@@ -704,6 +706,69 @@ fun ChatScreen(
                 },
                 confirmButton = { TextButton(onClick = { agRegion = false }) { Text("Понятно") } },
             )
+            if (agSettings) {
+                androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadAgAgents(); vm.loadAgMcp() }
+                AlertDialog(
+                    onDismissRequest = { agSettings = false },
+                    title = { Text("Antigravity: настройки") },
+                    text = {
+                        Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Глубина размышлений (--effort)", style = MaterialTheme.typography.titleSmall)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (listOf("" to "авто") + AntigravityCli.EFFORTS.map { it to it }).forEach { (v, label) ->
+                                    androidx.compose.material3.AssistChip(
+                                        border = null, colors = chipColors(),
+                                        onClick = { vm.setAgEffortValue(v) },
+                                        label = { Text(if (vm.agEffort == v) "✓ $label" else label) },
+                                    )
+                                }
+                            }
+                            Text("Меньше глубина — быстрее ответ, больше — лучше рассуждения. Зависит от модели.", style = MaterialTheme.typography.labelSmall)
+                            Text("Свой агент (--agent)", style = MaterialTheme.typography.titleSmall)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                androidx.compose.material3.AssistChip(
+                                    border = null, colors = chipColors(),
+                                    onClick = { vm.setAgAgentValue("") },
+                                    label = { Text(if (vm.agAgent.isBlank()) "✓ основной" else "основной") },
+                                )
+                                vm.agAgentList.forEach { a ->
+                                    androidx.compose.material3.AssistChip(
+                                        border = null, colors = chipColors(),
+                                        onClick = { vm.setAgAgentValue(a) },
+                                        label = { Text(if (vm.agAgent == a) "✓ $a" else a) },
+                                    )
+                                }
+                            }
+                            if (vm.agAgentsBusy) Text("Загружаю агентов…", style = MaterialTheme.typography.labelSmall)
+                            else if (vm.agAgentsNote.isNotBlank()) Text(vm.agAgentsNote, style = MaterialTheme.typography.labelSmall)
+                            Text("Ключ Gemini API — идти в Gemini напрямую (VPN не нужен)", style = MaterialTheme.typography.titleSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Использовать Gemini API", modifier = Modifier.weight(1f))
+                                Switch(checked = vm.agGemini, onCheckedChange = { vm.setAgGeminiValue(it) })
+                            }
+                            OutlinedTextField(
+                                value = vm.agGeminiKey,
+                                onValueChange = { vm.setAgGeminiKeyValue(it) },
+                                singleLine = true,
+                                label = { Text("GEMINI_API_KEY") },
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text("Нужен ключ из Google AI Studio. С ключом agy отправляет запросы в Gemini API (--settings modelProvider: gemini) и обходит проверку региона.", style = MaterialTheme.typography.labelSmall)
+                            Text("MCP-серверы (agy mcp list)", style = MaterialTheme.typography.titleSmall)
+                            Text(if (vm.agMcpBusy) "Загружаю…" else vm.agMcpText.ifBlank { "нажми «Проверить»" }, style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { vm.loadAgMcp() }, enabled = !vm.agMcpBusy) { Text("Проверить MCP") }
+                                TextButton(onClick = { vm.loadAgUsage() }, enabled = !vm.agUsageBusy) { Text("Лимиты (agy usage)") }
+                            }
+                            if (vm.agUsageText.isNotBlank()) Text(vm.agUsageText, style = MaterialTheme.typography.bodySmall)
+                            Text("Права и хуки: в чате PocketCode запускает agy с --dangerously-skip-permissions, чтобы агент не ждал подтверждений. Файл настроек agy — ~/.gemini/antigravity-cli/settings.json (permissions.allow/ask/deny, toolPermission), MCP можно добавить командой agy mcp add в Терминале, свои агенты лежат в .agents/agents/*.md.", style = MaterialTheme.typography.labelSmall)
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { agSettings = false }) { Text("Закрыть") } },
+                    dismissButton = { TextButton(onClick = { agSettings = false; onOpenTerminal() }) { Text("Терминал") } },
+                )
+            }
             val lastAnswer = vm.items.lastOrNull { it is UiItem.Assistant }?.let { (it as UiItem.Assistant).text }.orEmpty()
             if (lastAnswer.isNotBlank() && input.isBlank() && !vm.running) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {

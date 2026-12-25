@@ -122,22 +122,48 @@ object AntigravityCli {
     /** Старый agy не знает флагов запуска: возвращает true, если ошибка именно про них. */
     fun unknownRunFlag(raw: String): Boolean {
         val s = raw.lowercase()
-        val flagErr = s.contains("flag provided but not defined") || s.contains("unknown flag") ||
-            s.contains("unknown option") || s.contains("unknown argument") || s.contains("unrecognized flag") ||
-            s.contains("invalid flag") || s.contains("no such flag") || s.contains("flag needs an argument")
-        return flagErr && (s.contains("print-timeout") || s.contains("dangerously-skip-permissions"))
+        val flagErr = s.contains("flag provided but not defined") || s.contains("flags provided but not defined") ||
+            s.contains("unknown flag") || s.contains("unknown option") || s.contains("unknown argument") ||
+            s.contains("unrecognized flag") || s.contains("invalid flag") || s.contains("no such flag") ||
+            s.contains("flag needs an argument")
+        if (!flagErr) return false
+        return listOf("print-timeout", "dangerously-skip-permissions", "effort", "agent", "settings", "sandbox")
+            .any { s.contains(it) }
+    }
+
+    /** Убирает один флаг и его значение из строки флагов. */
+    private fun dropFlag(current: String, name: String): String {
+        val tokens = current.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val out = ArrayList<String>()
+        var i = 0
+        while (i < tokens.size) {
+            val t = tokens[i]
+            if (t == "--$name") {
+                i += if (i + 1 < tokens.size && !tokens[i + 1].startsWith("--")) 2 else 1
+                continue
+            }
+            if (t.startsWith("--$name=")) { i++; continue }
+            out += t; i++
+        }
+        val joined = out.joinToString(" ")
+        return when {
+            joined.isEmpty() -> ""
+            current.endsWith(" ") -> "$joined "
+            else -> joined
+        }
     }
 
     /**
      * Следующие флаги после ошибки «неизвестный флаг»: убираем только тот флаг, который
-     * не знает старый agy (сначала --print-timeout, потом --dangerously-skip-permissions).
-     * Если ошибка не про флаги или убирать нечего — возвращает current без изменений.
+     * не знает старый agy (--print-timeout, --effort, --agent, --settings или
+     * --dangerously-skip-permissions). Если ошибка не про флаги — возвращает current.
      */
     fun nextRunFlags(current: String, raw: String): String {
         if (!unknownRunFlag(raw)) return current
         val s = raw.lowercase()
-        if (current.contains("--print-timeout") && !s.contains("dangerously-skip-permissions")) return RUN_FLAGS_NO_TIMEOUT
-        if (current.contains("--dangerously-skip-permissions")) return ""
+        if (s.contains("dangerously-skip-permissions")) return ""
+        if (s.contains("print-timeout")) return dropFlag(current, "print-timeout")
+        for (f in listOf("effort", "agent", "settings", "sandbox")) if (s.contains(f)) return dropFlag(current, f)
         return current
     }
 
@@ -191,6 +217,9 @@ else
 fi
 """.trimIndent()
 
+    /** Уровни глубины размышлений для --effort. */
+    val EFFORTS = listOf("low", "medium", "high", "xhigh", "max")
+
     /**
      * Одно событие потока `agy --output-format stream-json`.
      * done — пришло финальное событие `result`: ответ готов, процесс agy может ещё ждать ввода.
@@ -205,7 +234,45 @@ fi
         val state: String = "",
         val toolName: String = "",
         val toolDetail: String = "",
+        val stepIndex: Int = -1,
+        val durationSeconds: Double = 0.0,
+        val inputTokens: Int = 0,
+        val outputTokens: Int = 0,
+        val thinkingTokens: Int = 0,
+        val deniedActions: List<String> = emptyList(),
     )
+
+    /** Текст ответа из потока: финальный response, иначе уже накопленный текст шагов. */
+    fun pickAnswer(answer: String?, shown: String, plain: String, ok: Boolean): String {
+        val a = answer.orEmpty().trim()
+        if (a.isNotEmpty()) return a
+        val s = shown.trim()
+        if (s.isNotEmpty()) return s
+        return if (ok) plain.trim() else ""
+    }
+
+    /** Объяснение, если agy заблокировал инструменты правами (denied_actions) и ответ пустой. */
+    fun deniedHint(actions: List<String>): String? {
+        if (actions.isEmpty()) return null
+        return "agy не выполнил действия из-за прав: " + actions.joinToString(", ") +
+            ". В чате PocketCode запускает agy с флагом --dangerously-skip-permissions; если в этой версии agy флага нет, разреши действия в ~/.gemini/antigravity-cli/settings.json (permissions.allow) или обнови agy."
+    }
+
+    /** Имена своих агентов из вывода `agy agents`. */
+    fun parseAgents(output: String): List<String> {
+        val out = ArrayList<String>()
+        for (line in output.lineSequence()) {
+            val t = line.trim()
+            if (t.isEmpty()) continue
+            val first = t.split('\t')[0].trim().split(Regex("\\s+"))[0].trim()
+            if (first.isEmpty() || first.length > 60) continue
+            if (!first.all { it.isLetterOrDigit() || it in "-_." }) continue
+            val low = t.lowercase()
+            if (low.startsWith("error") || low.startsWith("warning") || low.contains("no custom agents") || low.contains("не найдено")) continue
+            if (out.none { it.equals(first, ignoreCase = true) }) out += first
+        }
+        return out
+    }
 
     /** Короткое описание параметров инструмента из step_update (команда или путь), одна строка. */
     private fun toolDetail(info: org.json.JSONObject?): String {
@@ -238,14 +305,38 @@ fi
                 val type = s.optString("step_type").trim()
                 val info = s.optJSONObject("tool_info")
                 val tool = s.optString("tool_name").trim().ifBlank { info?.optString("name").orEmpty().trim() }
+                val state = s.optString("state").trim().uppercase()
+                val usage = s.optJSONObject("usage")
+                fun tk(k: String) = usage?.optInt(k, 0) ?: 0
+                val subs = s.optJSONObject("subagent_info")?.optJSONArray("subagents")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i ->
+                        val so = arr.optJSONObject(i) ?: return@mapNotNull null
+                        val role = so.optString("role").trim()
+                        val tn = so.optString("type_name").trim()
+                        listOf(tn, role).filter { it.isNotEmpty() }.joinToString(" — ").ifBlank { null }
+                    }
+                }.orEmpty()
+                val detail = when {
+                    type == "tool" -> toolDetail(info)
+                    subs.isNotEmpty() -> subs.joinToString(", ").take(120)
+                    else -> ""
+                }
                 Event(
                     conversationId = s.optString("conversation_id").takeIf { it.isNotBlank() } ?: topId,
                     // Текст ответа идёт только от шагов agent_response; остальное — служебные шаги.
-                    textDelta = if (type.isEmpty() || type == "agent_response") s.optString("text_delta").orEmpty() else "",
+                    // В разных версиях agy поле называется text_delta или text.
+                    textDelta = if (type.isEmpty() || type == "agent_response")
+                        s.optString("text_delta").ifEmpty { s.optString("text") }.orEmpty()
+                    else "",
                     stepType = type,
-                    state = s.optString("state").trim().uppercase(),
+                    state = state,
                     toolName = tool,
-                    toolDetail = if (type == "tool") toolDetail(info) else "",
+                    toolDetail = detail,
+                    stepIndex = s.optInt("step_index", -1),
+                    durationSeconds = s.optDouble("duration_seconds", 0.0).takeIf { it.isFinite() && it >= 0 } ?: 0.0,
+                    inputTokens = tk("input_tokens"),
+                    outputTokens = tk("output_tokens"),
+                    thinkingTokens = tk("thinking_tokens"),
                 )
             }
             "result" -> {
@@ -255,12 +346,23 @@ fi
                 val response = r.optString("response")
                 var err = r.optString("error").trim()
                 if (err.isEmpty() && !ok) err = response.trim().ifBlank { status }
+                val usage = r.optJSONObject("usage")
+                val denied = r.optJSONArray("denied_actions")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i ->
+                        val d = arr.optJSONObject(i) ?: return@mapNotNull null
+                        d.optString("action").trim().ifBlank { d.optString("display_name").trim() }.ifBlank { null }
+                    }
+                }.orEmpty().distinct()
                 Event(
                     conversationId = r.optString("conversation_id").takeIf { it.isNotBlank() } ?: topId,
                     answer = response,
                     error = err.takeIf { it.isNotBlank() },
                     done = true,
                     state = status.uppercase(),
+                    inputTokens = usage?.optInt("input_tokens", 0) ?: 0,
+                    outputTokens = usage?.optInt("output_tokens", 0) ?: 0,
+                    thinkingTokens = usage?.optInt("thinking_tokens", 0) ?: 0,
+                    deniedActions = denied,
                 )
             }
             else -> null
@@ -279,6 +381,16 @@ fi
         val name = toolName.trim().ifBlank { "инструмент" }
         val d = toolDetail.trim()
         return "⏳ Antigravity: " + name + (if (d.isNotEmpty()) " — " + d else "") + "…"
+    }
+
+    /** Время словами: «45 с», «2 мин 10 с», «1 ч 5 мин». */
+    fun elapsed(totalSec: Long): String {
+        val s = totalSec.coerceAtLeast(0)
+        return when {
+            s < 60 -> "$s с"
+            s < 3600 -> "${s / 60} мин ${s % 60} с"
+            else -> "${s / 3600} ч ${(s % 3600) / 60} мин"
+        }
     }
 
     /** Модель из `agy models`: slug для `--model` и подпись для списка. */

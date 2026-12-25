@@ -146,6 +146,10 @@ fun UpdateScreen(vm: ChatController, onBack: () -> Unit) = Page("Обновле�
     }
     if (vm.updateBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
     vm.updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    vm.updateInfo?.notes?.takeIf { it.isNotBlank() }?.let {
+        Text("Что нового:", style = MaterialTheme.typography.titleSmall)
+        Text(it.take(4000), style = MaterialTheme.typography.bodySmall)
+    }
     if (vm.updateInfo != null && vm.updateReady == null) {
         Text(VPN_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         Button(onClick = { vm.installUpdate() }, enabled = !vm.updateBusy, modifier = Modifier.fillMaxWidth()) { Text("Скачать") }

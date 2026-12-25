@@ -225,7 +225,7 @@ fun UpdatePromptDialog(vm: ChatController) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Новая версия ${info.label}" + (if (info.size > 0) " (${info.size / 1048576} МБ)" else "") + ". У тебя ${vm.currentVersion}.")
-                if (info.notes.isNotBlank()) Text(info.notes.take(1500), style = MaterialTheme.typography.bodySmall)
+                if (info.notes.isNotBlank()) Text(info.notes.take(4000), style = MaterialTheme.typography.bodySmall)
                 Text("Скачивание пойдёт в фоне, можно пользоваться приложением. С включённым VPN обычно быстрее. Установишь, когда скачается.", style = MaterialTheme.typography.bodySmall)
                 Text("Заходи в нашу группу в Telegram и пиши пожелания: что добавить и что доработать.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 val ctxG = androidx.compose.ui.platform.LocalContext.current

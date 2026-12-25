@@ -147,14 +147,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/*.apk PocketCode.apk
-          # Что изменилось с прошлой сборки: темы коммитов между прошлым релизом и этим
+          # Что изменилось с прошлой сборки: тема и описание каждого коммита между прошлым релизом и этим.
+          # Описание (тело коммита) важно: по одной теме не видно, что именно исправлено.
           PREV=$(gh release list --limit 1 --json tagName -q '.[0].tagName // ""')
           if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then
             RANGE="$PREV..HEAD"; FROM="с $PREV"
           else
             RANGE="-1"; FROM="(первая сборка в списке)"
           fi
-          NOTES=$(git log $RANGE --no-merges --pretty='• %s' | grep -v -i -E 'ci:|\[skip' | head -40 | cut -c1-300)
+          NOTES=$(git log $RANGE --no-merges --pretty='• %s%n%b' | awk '
+            /^• / { if (body) print ""; print; body=1; next }
+            /^[[:space:]]*$/ { next }
+            /^(🤖 Generated|Co-Authored-By:)/ { next }
+            /\[skip/ { next }
+            /^ci:/ { next }
+            { print "  " $0 }
+          ' | cut -c1-400 | head -160)
           [ -z "$NOTES" ] && NOTES="• $(git log -1 --pretty=%s)"
           printf 'Что нового %s:\n%s\n\nПК-версия: .deb (Linux) и Windows-zip прикрепляются к этому же релизу.\n' "$FROM" "$NOTES" > notes.txt
           TAG="v$APP_VERSION"
