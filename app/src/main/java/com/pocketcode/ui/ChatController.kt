@@ -7221,10 +7221,11 @@ class ChatController(
                             }
                         }
                     }
-                    // Инструмент может долго молчать (сборка, тесты), поэтому ждём без событий 10 мин;
-                    // agy сам ограничен --print-timeout 10m, а общий предел PocketCode — 16 мин.
-                    val idleMs = 10 * 60_000L
-                    val totalMs = 16 * 60_000L
+                    // Сборка на телефоне (Gradle, слияние DEX) идёт долго, а stream-json во время
+                    // фоновой run_command молчит. Своего лимита agy не имеет (--print-timeout не ставим),
+                    // поэтому ждём без событий 30 мин, а всего — 60 мин; кнопка «Стоп» работает всегда.
+                    val idleMs = 30 * 60_000L
+                    val totalMs = 60 * 60_000L
                     val pb = linuxShell.builder(agCommand(flags), workspace.root).redirectErrorStream(true)
                     // Запуск процесса и ожидание выхода — в фоне: на телефоне это может занять секунды.
                     val p = withContext(Dispatchers.IO) {
@@ -7272,7 +7273,7 @@ class ChatController(
                             val now = System.currentTimeMillis()
                             val leftTotal = totalMs - (now - startedAt)
                             if (leftTotal <= 0) {
-                                timeoutMsg = "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен."
+                                timeoutMsg = "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
                                 break
                             }
                             val waitMs = minOf(idleMs - (now - lastEventAt), leftTotal).coerceAtLeast(1)
@@ -7281,8 +7282,8 @@ class ChatController(
                             }
                             if (item == null) {
                                 timeoutMsg = if (System.currentTimeMillis() - lastEventAt >= idleMs)
-                                    "Antigravity не отвечал ${idleMs / 60_000} мин — запрос остановлен."
-                                else "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен."
+                                    "Antigravity не отвечал ${idleMs / 60_000} мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
+                                else "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
                                 break
                             }
                             if (item === end) break
@@ -7298,7 +7299,13 @@ class ChatController(
                                     plain.append(line).append('\n')
                                     if (plain.length > 200_000) plain.delete(0, plain.length - 200_000)
                                     val low = line.trim().lowercase()
-                                    if (!low.startsWith("warning:") && !low.contains("qemu")) {
+                                    val svc = AntigravityCli.serviceNote(line)
+                                    if (svc != null) {
+                                        status = svc
+                                        addStep(svc)
+                                        AppLog.log("AGY", "сервис: ${line.trim().take(220)}")
+                                        paint()
+                                    } else if (!low.startsWith("warning:") && !low.contains("qemu")) {
                                         val short = line.trim().take(100)
                                         if (stepLines.lastOrNull() != "… $short") addStep("… $short")
                                         paint()
@@ -7307,6 +7314,17 @@ class ChatController(
                                 continue
                             }
                             ev.conversationId?.let { convId = it }
+                            // Событие init: какая папка и какие права у agy. Это видно в прогрессе и в
+                            // Диагностике — сразу понятно, видит ли agy файлы проекта и разрешены ли инструменты.
+                            if (ev.cwd.isNotEmpty() || ev.permissionMode.isNotEmpty()) {
+                                addStep("📁 agy: папка " + ev.cwd.ifEmpty { "?" } + " · права " +
+                                    ev.permissionMode.ifEmpty { "?" } +
+                                    (if (ev.toolsCount > 0) " · инструментов ${ev.toolsCount}" else ""))
+                                AppLog.log("AGY", "init: cwd=${ev.cwd}, права=${ev.permissionMode}, инструментов=${ev.toolsCount}")
+                            }
+                            if (ev.finishedReason.equals("print_timeout", ignoreCase = true) && evError.isNullOrBlank()) {
+                                evError = "print timeout (finished_reason=print_timeout)"
+                            }
                             if (ev.stepIndex >= 0) steps = maxOf(steps, ev.stepIndex + 1)
                             if (ev.state == "DONE" && ev.inputTokens > 0) {
                                 tokIn = ev.inputTokens; tokOut = ev.outputTokens; tokThink = ev.thinkingTokens
@@ -7425,6 +7443,7 @@ class ChatController(
                     val region = AntigravityCli.regionHint(allErr)
                     val clientElig = AntigravityCli.clientEligibilityHint(allErr)
                     val imm = AntigravityCli.immHint(allErr)
+                    val printTo = AntigravityCli.printTimeoutHint(allErr)
                     var verifyLink = ""
                     if (verify != null) {
                         verifyLink = AntigravityCli.validationUrl(allErr)
@@ -7443,8 +7462,8 @@ class ChatController(
                     val stepNote = if (stepLog.isNotEmpty()) "\n\nШаги agy:\n" + stepLog.joinToString("\n") else ""
                     val deniedText = AntigravityCli.deniedHint(denied)
                     val text = if (timeoutMsg != null) {
-                        timeoutMsg + "\n\n" + (verify ?: region ?: clientElig ?: imm ?:
-                            "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу или выбери другую модель.") +
+                        timeoutMsg + "\n\n" + (verify ?: region ?: clientElig ?: imm ?: printTo ?:
+                            "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу, выбери модель полегче или отправь «Продолжить ответ».") +
                             stepNote + linkNote + "\n\nВывод agy:\n" + agClean(shown.toString()).takeLast(1200).ifBlank { rawTail.ifBlank { "(пусто)" } }
                     } else {
                         val proxyNote = if (netProxy.isNotBlank()) "\n\n⚠ В «Настройки OpenCode → HTTP-прокси» задан прокси " +
@@ -7469,6 +7488,8 @@ class ChatController(
                                 stepNote + "\n\nВывод agy:\n" + shownErr
                             imm != null -> "agy не запускается на этом процессоре (Illegal instruction).\n\n" + imm +
                                 stepNote + "\n\nВывод:\n" + shownErr
+                            printTo != null -> "Antigravity прервал работу по лимиту времени и остановил фоновые задачи.\n\n" + printTo +
+                                stepNote + "\n\nПоследний текст агента (не итог задачи):\n" + shownErr
                             deniedText != null -> "Antigravity не выполнил запрос: инструменты заблокированы правами.\n\n" + deniedText +
                                 stepNote + "\n\nВывод:\n" + shownErr
                             else -> (if (code == 0) "Antigravity завершил запрос без ответа." else "Antigravity завершился с кодом $code.") +

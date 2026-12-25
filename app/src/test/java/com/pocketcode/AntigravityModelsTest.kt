@@ -3,6 +3,8 @@ package com.pocketcode
 import com.pocketcode.ui.AgUnlocker
 import com.pocketcode.ui.AntigravityCli
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -250,18 +252,44 @@ class AntigravityModelsTest {
 
     @Test
     fun runFlagsAutoApproveToolsAndFallbackForOldAgy() {
+        // Без --print-timeout: с ним agy обрывал сборку на 10 минутах и убивал фоновые задачи.
         assertTrue(AntigravityCli.RUN_FLAGS.contains("--dangerously-skip-permissions"))
-        assertTrue(AntigravityCli.RUN_FLAGS.contains("--print-timeout"))
+        assertFalse(AntigravityCli.RUN_FLAGS.contains("--print-timeout"))
+        assertEquals(AntigravityCli.RUN_FLAGS.trim(), AntigravityCli.RUN_FLAGS_NO_TIMEOUT.trim())
         assertTrue(AntigravityCli.unknownRunFlag("flag provided but not defined: -print-timeout"))
         assertTrue(AntigravityCli.unknownRunFlag("unknown flag --dangerously-skip-permissions"))
         assertEquals(false, AntigravityCli.unknownRunFlag("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"))
         // Старый agy: убираем только тот флаг, который он не знает.
-        assertEquals(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "flag provided but not defined: -print-timeout"))
+        assertEquals(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, AntigravityCli.nextRunFlags(AntigravityCli.LEGACY_RUN_FLAGS, "flag provided but not defined: -print-timeout"))
         assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, "unknown flag: --dangerously-skip-permissions"))
         assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "unknown flag: --dangerously-skip-permissions"))
         assertEquals(AntigravityCli.RUN_FLAGS, AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "network error"))
-        assertEquals(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "Error: unknown argument --print-timeout"))
+        assertEquals(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, AntigravityCli.nextRunFlags(AntigravityCli.LEGACY_RUN_FLAGS, "Error: unknown argument --print-timeout"))
         assertEquals("", AntigravityCli.nextRunFlags("", "flag provided but not defined: -print-timeout"))
+    }
+
+    @Test
+    fun parsesInitAndPrintTimeoutFromAgy() {
+        // Реальный случай со скриншота: agy остановился по print timeout, фоновые задачи убиты.
+        val init = AntigravityCli.parseEvent("""{"event":"init","conversation_id":"c1","init":{"cwd":"/work","tools":["run_command","write_to_file"],"permission_mode":"always-proceed"}}""")!!
+        assertEquals("c1", init.conversationId)
+        assertEquals("/work", init.cwd)
+        assertEquals("always-proceed", init.permissionMode)
+        assertEquals(2, init.toolsCount)
+        val raw = "[agy] print timeout after 10m0s with 1 background task(s) still running; terminating them\n" +
+            "AGY_ERROR: {\"short_error\":\"print timeout after 10m0s while the agent was waiting on 1 background task(s)\"}"
+        assertTrue(AntigravityCli.printTimeoutHint(raw)!!.contains("print-timeout"))
+        assertNull(AntigravityCli.printTimeoutHint("network error"))
+        assertTrue(AntigravityCli.printTimeoutHint("""{"event":"result","result":{"status":"SUCCESS","response":"часть","finished_reason":"print_timeout"}}""") != null)
+        val done = AntigravityCli.parseEvent("""{"event":"result","result":{"status":"SUCCESS","response":"Готово","finished_reason":""}}""")!!
+        assertEquals("", done.finishedReason)
+        assertNull(AntigravityCli.printTimeoutHint("Готово"))
+        // Служебные строки agy не попадают в шаги как мусор, а дают понятную подпись.
+        assertEquals("⏳ ждёт фоновую задачу агента…", AntigravityCli.serviceNote("root agent idle; waiting for 1 background task(s) to finish"))
+        assertEquals("⏹ фоновые задачи остановлены", AntigravityCli.serviceNote("terminating 1 background task(s) on exit"))
+        assertEquals("⏱ лимит времени agy истёк", AntigravityCli.serviceNote("AGY_ERROR: {\"short_error\":\"print timeout after 10m0s\"}"))
+        assertEquals("⚠️ ошибка agy", AntigravityCli.serviceNote("error: something failed"))
+        assertNull(AntigravityCli.serviceNote("обычная строка"))
     }
 
     @Test

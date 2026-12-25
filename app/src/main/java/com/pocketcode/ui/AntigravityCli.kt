@@ -36,7 +36,7 @@ object AntigravityCli {
 
         После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка».
 
-        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы и запускает команды. Остановить его можно кнопкой «Стоп»; запрос без ответа дольше 10 минут или дольше 16 минут всего останавливается сам.
+        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы в папке проекта (/work) и запускает команды. Остановить его можно кнопкой «Стоп». Сборки и фоновые задачи agy доводит до конца: своего лимита времени (--print-timeout) PocketCode больше не ставит. Если agy молчит дольше 30 минут или работает дольше 60 минут, PocketCode остановит его сам.
     """.trimIndent()
 
     /**
@@ -114,10 +114,18 @@ object AntigravityCli {
 
     /**
      * Флаги headless-запуска agy: без --dangerously-skip-permissions инструменты в `agy -p`
-     * отклоняются, и агент может бесконечно пытаться их вызвать; --print-timeout даёт предел времени.
+     * отклоняются, и агент может бесконечно пытаться их вызвать.
+     *
+     * --print-timeout не ставим: с ним agy обрывает ход по времени и завершает фоновые
+     * задачи. На телефоне сборка (Gradle, слияние DEX) идёт дольше 10 минут, поэтому ход
+     * обрывался, а файлы оставались недоделанными. Без --print-timeout agy (1.5.0+) ждёт
+     * фоновые задачи до конца; предел времени держит PocketCode (молчание 30 мин, всего 60 мин).
      */
-    const val RUN_FLAGS = "--dangerously-skip-permissions --print-timeout 10m "
+    const val RUN_FLAGS = "--dangerously-skip-permissions "
+
+    /** Прежние флаги с --print-timeout: нужны только для разбора старых строк и тестов. */
     const val RUN_FLAGS_NO_TIMEOUT = "--dangerously-skip-permissions "
+    const val LEGACY_RUN_FLAGS = "--dangerously-skip-permissions --print-timeout 10m "
 
     /** Старый agy не знает флагов запуска: возвращает true, если ошибка именно про них. */
     fun unknownRunFlag(raw: String): Boolean {
@@ -240,6 +248,13 @@ fi
         val outputTokens: Int = 0,
         val thinkingTokens: Int = 0,
         val deniedActions: List<String> = emptyList(),
+        val finishedReason: String = "",
+        /** Папка, которую agy считает рабочей (из события init). */
+        val cwd: String = "",
+        /** Режим прав agy: always-proceed при --dangerously-skip-permissions. */
+        val permissionMode: String = "",
+        /** Сколько инструментов agy доступно в этом запуске (из init). */
+        val toolsCount: Int = 0,
     )
 
     /** Текст ответа из потока: финальный response, иначе уже накопленный текст шагов. */
@@ -299,7 +314,15 @@ fi
         val o = runCatching { org.json.JSONObject(t) }.getOrNull() ?: return null
         val topId = o.optString("conversation_id").takeIf { it.isNotBlank() }
         return when (o.optString("event")) {
-            "init" -> Event(conversationId = topId)
+            "init" -> {
+                val i = o.optJSONObject("init")
+                Event(
+                    conversationId = topId,
+                    cwd = i?.optString("cwd").orEmpty().trim(),
+                    permissionMode = i?.optString("permission_mode").orEmpty().trim(),
+                    toolsCount = i?.optJSONArray("tools")?.length() ?: 0,
+                )
+            }
             "step_update" -> {
                 val s = o.optJSONObject("step_update") ?: return Event(conversationId = topId)
                 val type = s.optString("step_type").trim()
@@ -363,6 +386,7 @@ fi
                     outputTokens = usage?.optInt("output_tokens", 0) ?: 0,
                     thinkingTokens = usage?.optInt("thinking_tokens", 0) ?: 0,
                     deniedActions = denied,
+                    finishedReason = r.optString("finished_reason").trim(),
                 )
             }
             else -> null
@@ -375,6 +399,37 @@ fi
      */
     fun runFailed(body: String, code: Int, eventError: String?): Boolean =
         body.isBlank() || code != 0 || !eventError.isNullOrBlank()
+
+    /**
+     * agy сам оборвал ход по --print-timeout (10 минут) и завершил фоновые задачи:
+     * возвращает объяснение или null. Так было в старых версиях PocketCode; сообщение
+     * осталось на случай, если флаг всё же передали или agy остановился сам.
+     */
+    fun printTimeoutHint(raw: String): String? {
+        val s = raw.lowercase()
+        val hit = s.contains("print timeout") || s.contains("finished_reason\":\"print_timeout\"") ||
+            s.contains("finished_reason\": \"print_timeout\"")
+        if (!hit) return null
+        return "agy остановился по лимиту времени --print-timeout и завершил фоновые задачи (сборку, тесты). Задача осталась незаконченной: файлы могли сохраниться только частично. В этой версии PocketCode лимит снят — отправь «Продолжить ответ» или повтори запрос."
+    }
+
+    /**
+     * Служебная строка agy (не JSON): таймаут, ожидание фоновой задачи, остановка
+     * фоновых задач, ошибка. Возвращает короткую подпись для прогресса или null.
+     */
+    fun serviceNote(line: String): String? {
+        val t = line.trim()
+        if (t.isEmpty()) return null
+        val low = t.lowercase()
+        return when {
+            low.contains("print timeout") -> "⏱ лимит времени agy истёк"
+            low.contains("root agent idle") && low.contains("background task") -> "⏳ ждёт фоновую задачу агента…"
+            low.contains("waiting for") && low.contains("background task") -> "⏳ ждёт фоновую задачу агента…"
+            low.contains("terminating") && low.contains("background task") -> "⏹ фоновые задачи остановлены"
+            low.startsWith("agy_error:") || low.startsWith("error:") -> "⚠️ ошибка agy"
+            else -> null
+        }
+    }
 
     /** Строка прогресса под текстом ответа: что agy делает прямо сейчас (один шаг, а не весь лог). */
     fun progressLine(toolName: String, toolDetail: String): String {
