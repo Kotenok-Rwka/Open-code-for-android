@@ -49,6 +49,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
     var danger by remember { mutableStateOf<String?>(null) }
     var cheat by remember { mutableStateOf(false) }
     var agWarn by remember { mutableStateOf(false) }
+    var agUpdateWarn by remember { mutableStateOf(false) }
     // -1 — «черновик», иначе индекс в истории команд для стрелок ↑/↓.
     var histIdx by remember { mutableStateOf(-1) }
     val list = rememberLazyListState()
@@ -113,13 +114,14 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                             AssistChip(onClick = { vm.termRun("opencode stats", 120) }, label = { Text("Статистика") })
                         }
                         Text(
-                            "Google Antigravity CLI (agy) — терминальная версия Antigravity. Это бета, на телефоне её не проверяли. Включай только с хорошим VPN, если ты в России или другой неподдерживаемой стране. Бесплатный аккаунт тоже работает, но выбора модели там нет: Antigravity берёт модель по умолчанию. Обычный DNS для нейросетей сам по себе не обходит ограничение, VPN — помогает. Установщик — bash-скрипт (bash поставится сам), нужно около 1 ГБ свободного места: архив 100 МБ, сам agy 323 МБ. На старом ARM64 без LSE установщик сам поставит эмулятор qemu-aarch64. Вход печатает ссылку: её можно открыть или скопировать кнопками под выводом.",
+                            "Google Antigravity CLI (agy) — терминальная версия Antigravity. Это бета, на телефоне её не проверяли. Включай только с хорошим VPN, если ты в России или другой неподдерживаемой стране. Бесплатный аккаунт тоже работает, но выбора модели там нет: Antigravity берёт модель по умолчанию. Обычный DNS для нейросетей сам по себе не обходит ограничение, VPN — помогает. Установщик — bash-скрипт (bash поставится сам), нужно около 1 ГБ свободного места: архив 100 МБ, сам agy 323 МБ. Установщику Google нужен glibc: нужен образ Ubuntu (на Alpine установка не работает). На старом ARM64 без LSE установщик сам поставит эмулятор qemu-aarch64. Вход печатает ссылку: её можно открыть или скопировать кнопками под выводом.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
                         Text(AgUnlocker.NOTE, style = MaterialTheme.typography.labelSmall)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AssistChip(onClick = { agWarn = true }, label = { Text("Установить Antigravity (бета)") })
+                            AssistChip(onClick = { agUpdateWarn = true }, label = { Text("Обновить Antigravity (бета)") })
                             AssistChip(onClick = { vm.agPatch() }, label = { Text("Antigravity: патч Unlocker") })
                             AssistChip(onClick = { vm.termRun(AntigravityCli.checkCommand(), 180) }, label = { Text("Antigravity: проверка") })
                             AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version", 120) }, label = { Text("Версия agy") })
@@ -316,6 +318,20 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
         text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall) } },
         confirmButton = { TextButton(onClick = { agWarn = false; vm.agInstall() }) { Text("Установить") } },
         dismissButton = { TextButton(onClick = { agWarn = false }) { Text("Отмена") } },
+    )
+    if (agUpdateWarn) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { agUpdateWarn = false },
+        title = { Text("Обновить Antigravity CLI?") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(
+                    "Старый бинарник agy удалится, официальный установщик с antigravity.google скачает свежую версию, PocketCode заново положит обёртку и применит патч AI Unlocker. В выводе будет видно «было → стало». Нужен VPN; если скачивание не пройдёт, нажми «Установить Antigravity (бета)» ещё раз. Обновление работает в Ubuntu: установщик Google требует glibc, Alpine (musl) не поддерживается.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { agUpdateWarn = false; vm.agUpdate() }, enabled = !vm.termBusy) { Text("Обновить") } },
+        dismissButton = { TextButton(onClick = { agUpdateWarn = false }) { Text("Отмена") } },
     )
     if (cheat) androidx.compose.material3.AlertDialog(
         onDismissRequest = { cheat = false },

@@ -32,9 +32,9 @@ object AntigravityCli {
 
         Обычный DNS, который хорошо работает для нейросетей, ограничение не обходит: Google проверяет страну аккаунта (условия Google и платёжный профиль) и адрес, с которого ты входишь. VPN с выходом в поддерживаемой стране помогает, но надёжнее — ключ Gemini API (modelProvider: gemini в настройках CLI).
 
-        Официальный установщик — это bash-скрипт. На Alpine bash часто нет, поэтому установщик ставит его сам. Если agy падает с «Illegal instruction», у процессора нет инструкций ARMv8.1 (LSE): установщик PocketCode поставит эмулятор qemu-aarch64 и запустит agy через него (медленнее). Если это не помогло — эта сборка на телефоне не работает, это бета.
+        Официальный установщик — это bash-скрипт, и ему нужен glibc: на Alpine (musl) Google установку не поддерживает, поэтому для Antigravity выбери образ Ubuntu в «Проекты → Linux». Если agy падает с «Illegal instruction», у процессора нет инструкций ARMv8.1 (LSE): установщик PocketCode поставит эмулятор qemu-aarch64 и запустит agy через него (медленнее). Если это не помогло — эта сборка на телефоне не работает, это бета.
 
-        После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка».
+        После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка». Обновить agy: Терминал → «Обновить Antigravity (бета)» — удаляет старый бинарник, ставит свежий официальным установщиком, заново кладёт обёртку и патч и показывает «было → стало».
 
         В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы в папке проекта (/work) и запускает команды. Остановить его можно кнопкой «Стоп». Сборки и фоновые задачи agy доводит до конца: своего лимита времени (--print-timeout) PocketCode больше не ставит. Если agy молчит дольше 30 минут или работает дольше 60 минут, PocketCode остановит его сам.
     """.trimIndent()
@@ -98,7 +98,22 @@ object AntigravityCli {
      * в /proc/cpuinfo) или если прямой запуск падает с Illegal instruction, ставит qemu-aarch64
      * и запускает agy через него. В конце печатает «код установки: 0» или «код установки: 1».
      */
-    fun command(): String = SCRIPT.replace('§', '$')
+    fun command(): String = installScript(update = false)
+
+    /**
+     * Обновление: запоминает старую версию, удаляет старый бинарник, ставит свежий тем же
+     * официальным установщиком, заново кладёт обёртку и печатает «было: … → стало: …».
+     * Официальный установщик сам не обновляет agy: он видит ~/.local/bin/agy и выходит.
+     */
+    fun updateCommand(): String = installScript(update = true)
+
+    private fun installScript(update: Boolean): String =
+        SCRIPT
+            .replace("§TITLE§", if (update) "обновление" else "установка")
+            .replace("§VERB§", if (update) "обновлён" else "установлен")
+            .replace("§PRELUDE§", if (update) UPDATE_PRELUDE else "")
+            .replace("§FINALE§", if (update) UPDATE_FINALE else "")
+            .replace('§', '$')
 
     /** Вход без браузера: печатает ссылку и ждёт код подтверждения в Терминале. */
     fun loginCommand(): String = "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --no-browser"
@@ -654,8 +669,32 @@ echo "Если IPv4 и IPv6 в разных странах, Google может у
 echo "Если патч применён, а ошибка про регион осталась — это серверная проверка Google: патч её не снимает."
 """.trimIndent()
 
+    /**
+     * Начало обновления: запомнить старую версию и убрать старый бинарник, обёртку и ссылку,
+     * иначе официальный установщик увидит ~/.local/bin/agy и ничего не скачает.
+     */
+    private val UPDATE_PRELUDE = """
+say "0/4 было: старая версия agy"
+export PATH="§HOME/.local/bin:/usr/local/bin:§PATH"
+OLD=""
+if command -v agy >/dev/null 2>&1; then
+  if command -v timeout >/dev/null 2>&1; then OLD=§(timeout 120 agy --version 2>&1 | head -n 1)
+  else OLD=§(agy --version 2>&1 | head -n 1); fi
+fi
+[ -n "§OLD" ] || OLD="не установлен"
+echo "   было: §OLD"
+# Официальный установщик не обновляет agy, если ~/.local/bin/agy уже есть: убираем старый.
+rm -f "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy /usr/local/libexec/agy-qemu /usr/local/libexec/agy-unlocker.stamp
+"""
+
+    /** Конец обновления: FIRST — версия, которую только что запустили в шаге 4/4. */
+    private val UPDATE_FINALE = """
+echo ""
+echo "Обновление agy: было: §OLD → стало: §FIRST"
+"""
+
     private val SCRIPT = """
-echo "=== Google Antigravity CLI (бета): установка ==="
+echo "=== Google Antigravity CLI (бета): §TITLE§ ==="
 LINK=/usr/local/bin
 REAL=/usr/local/libexec/agy
 FLAG=/usr/local/libexec/agy-qemu
@@ -669,6 +708,11 @@ case "§ARCH" in
   x86_64|amd64) ;;
   *) fail "процессор §ARCH не поддерживается: нужен arm64 или x64." ;;
 esac
+# Официальный установщик antigravity.google требует glibc: на Alpine (musl) он отказывает.
+if [ -f /etc/alpine-release ]; then
+  fail "Antigravity CLI требует glibc, а в Alpine (musl) установщик Google работать не будет. Переключи образ Linux на Ubuntu в разделе «Проекты» → Linux и нажми кнопку ещё раз: папка проекта останется на месте."
+fi
+§PRELUDE§
 F=§(free_kb /usr/local)
 [ -n "§F" ] || F=§(free_kb /tmp)
 if [ -n "§F" ] && [ "§F" -lt "§MINFREE" ] 2>/dev/null; then
@@ -695,11 +739,7 @@ if ! command -v bash >/dev/null 2>&1; then
     apt-get -o APT::Sandbox::User=root install -y --no-install-recommends bash >/dev/null 2>&1 || true
   fi
 fi
-command -v bash >/dev/null 2>&1 || fail "нет bash, а установщик Antigravity требует bash. Поставь: apk add bash (Alpine) или apt-get install -y bash (Ubuntu)."
-# CLI есть и под glibc, и под musl; в Alpine (musl) ставим слой совместимости на всякий случай
-if [ -f /etc/alpine-release ] && command -v apk >/dev/null 2>&1; then
-  apk add --no-cache gcompat libstdc++ >/tmp/agy-apk.log 2>&1 || true
-fi
+command -v bash >/dev/null 2>&1 || fail "нет bash, а установщик Antigravity требует bash. Ubuntu: apt-get install -y bash."
 say "2/4 скачиваю установщик с antigravity.google"
 export PATH="§HOME/.local/bin:§PATH"
 curl -fsSL --connect-timeout 20 --max-time 600 https://antigravity.google/cli/install.sh | bash -s --  > /tmp/agy-install.log 2>&1
@@ -790,7 +830,8 @@ else
   esac
 fi
 echo ""
-echo "Antigravity CLI установлен: §LINK/agy"
+echo "Antigravity CLI §VERB§: §LINK/agy"
+§FINALE§
 echo "Дальше: «Antigravity: войти» (agy login --no-browser) и включи режим Antigravity в чате."
 echo "код установки: 0"
 """.trimIndent()

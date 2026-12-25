@@ -87,6 +87,25 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun updateCommandRemovesOldBinaryAndShowsVersionBeforeAfter() {
+        val install = AntigravityCli.command()
+        val update = AntigravityCli.updateCommand()
+        assertTrue(install.contains("установка") && install.contains("Antigravity CLI установлен"))
+        assertFalse(install.contains("было:") || install.contains("UPDATE"))
+        assertTrue(update.contains("обновление") && update.contains("Antigravity CLI обновлён"))
+        assertTrue(update.contains("rm -f") && update.contains("/usr/local/libexec/agy"))
+        assertTrue(update.contains("было: ") && update.contains("→ стало: "))
+        assertTrue(update.contains("install.sh"))
+        // Обёртка, ссылка и пометка патча ставятся заново.
+        assertTrue(update.contains("PCWRAP") && update.contains("agy-unlocker.stamp"))
+        // На Alpine установщик Google не работает (нужен glibc) — обе команды говорят об этом до скачивания.
+        assertTrue(install.contains("/etc/alpine-release") && install.contains("glibc"))
+        assertTrue(update.contains("/etc/alpine-release") && update.contains("Ubuntu"))
+        assertFalse(install.contains("gcompat") || install.contains("сборка под musl"))
+        assertFalse(update.contains("§") || update.contains("§TITLE§"))
+    }
+
+    @Test
     fun regionReportShowsIpCountryForIpv4AndIpv6() {
         val v4 = """{"ip":"203.0.113.5","city":"Frankfurt","region":"Hesse","country":"DE","org":"AS64500 Hosting"}"""
         val v6 = """{"ip":"2001:db8::1","city":"Moscow","region":"Moscow","country":"RU","org":"AS64501 ISP"}"""

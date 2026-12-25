@@ -4831,6 +4831,21 @@ class ChatController(
         }
     }
 
+    /**
+     * Обновление Antigravity CLI в Терминале: удаляет старый бинарник, ставит свежий
+     * официальным установщиком, заново кладёт обёртку и показывает «было → стало».
+     * После этого заново применяет патч AI Unlocker и показывает его результат.
+     */
+    fun agUpdate() {
+        agVerifyUrl = ""
+        termRun(AntigravityCli.updateCommand(), 1800)
+        scope.launch {
+            while (termBusy) kotlinx.coroutines.delay(1000)
+            agPatch()
+            agStatus = ""
+        }
+    }
+
     /** Вход в Antigravity в Терминале: печатает ссылку и ждёт код. */
     fun agLogin() {
         agVerifyUrl = ""
