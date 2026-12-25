@@ -98,6 +98,11 @@ class AntigravityModelsTest {
         assertTrue(update.contains("install.sh"))
         // Обёртка, ссылка и пометка патча ставятся заново.
         assertTrue(update.contains("PCWRAP") && update.contains("agy-unlocker.stamp"))
+        // Старый agy сохраняется в копию до конца установки и возвращается при ошибке.
+        assertTrue(update.contains(".agy-backup") && update.contains("restore_old"))
+        assertTrue(update.contains("cp -a ") && update.contains("BACKUP/ready"))
+        assertTrue(update.contains("if command -v restore_old"))
+        assertTrue(update.contains("rm -rf /usr/local/libexec/.agy-backup"))
         // На Alpine установщик Google не работает (нужен glibc) — обе команды говорят об этом до скачивания.
         assertTrue(install.contains("/etc/alpine-release") && install.contains("glibc"))
         assertTrue(update.contains("/etc/alpine-release") && update.contains("Ubuntu"))

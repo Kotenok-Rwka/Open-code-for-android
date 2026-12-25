@@ -325,7 +325,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 Text(
-                    "Старый бинарник agy удалится, официальный установщик с antigravity.google скачает свежую версию, PocketCode заново положит обёртку и применит патч AI Unlocker. В выводе будет видно «было → стало». Нужен VPN; если скачивание не пройдёт, нажми «Установить Antigravity (бета)» ещё раз. Обновление работает в Ubuntu: установщик Google требует glibc, Alpine (musl) не поддерживается.",
+                    "На время обновления PocketCode сохраняет старый agy в резервную копию, затем официальный установщик с antigravity.google скачает свежую версию, PocketCode заново положит обёртку и применит патч AI Unlocker. В выводе будет видно «было → стало». Если скачивание не пройдёт (VPN, сеть), старый agy вернётся на место; после успешной установки резервная копия удалится. Обновление работает в Ubuntu: установщик Google требует glibc, Alpine (musl) не поддерживается.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

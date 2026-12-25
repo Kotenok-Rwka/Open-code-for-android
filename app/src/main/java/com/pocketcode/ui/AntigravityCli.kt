@@ -34,9 +34,9 @@ object AntigravityCli {
 
         Официальный установщик — это bash-скрипт, и ему нужен glibc: на Alpine (musl) Google установку не поддерживает, поэтому для Antigravity выбери образ Ubuntu в «Проекты → Linux». Если agy падает с «Illegal instruction», у процессора нет инструкций ARMv8.1 (LSE): установщик PocketCode поставит эмулятор qemu-aarch64 и запустит agy через него (медленнее). Если это не помогло — эта сборка на телефоне не работает, это бета.
 
-        После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка». Обновить agy: Терминал → «Обновить Antigravity (бета)» — удаляет старый бинарник, ставит свежий официальным установщиком, заново кладёт обёртку и патч и показывает «было → стало».
+        После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка». Обновить agy: Терминал → «Обновить Antigravity (бета)» — сохраняет старый agy на время установки, ставит свежий официальным установщиком, заново кладёт обёртку и патч и показывает «было → стало». Если скачать не удалось (сеть, VPN), старый agy возвращается на место; после успешной установки резервная копия удаляется.
 
-        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы в папке проекта (/work) и запускает команды. Остановить его можно кнопкой «Стоп». Сборки и фоновые задачи agy доводит до конца: своего лимита времени (--print-timeout) PocketCode больше не ставит. Если agy молчит дольше 30 минут или работает дольше 60 минут, PocketCode остановит его сам.
+        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы в папке проекта (/work) и запускает команды. Остановить его можно кнопкой «Стоп». Сборки и фоновые задачи agy доводит до конца: своего лимита времени (--print-timeout) PocketCode больше не ставит, и общего лимита времени у PocketCode тоже нет — пока agy присылает шаги, он может работать сколько нужно. Остановит PocketCode только молчание: если agy не отвечает 30 минут, запрос остановится.
     """.trimIndent()
 
     /**
@@ -101,8 +101,10 @@ object AntigravityCli {
     fun command(): String = installScript(update = false)
 
     /**
-     * Обновление: запоминает старую версию, удаляет старый бинарник, ставит свежий тем же
-     * официальным установщиком, заново кладёт обёртку и печатает «было: … → стало: …».
+     * Обновление: запоминает старую версию, сохраняет старый agy в резервную копию, убирает
+     * его с прежних мест и ставит свежий тем же официальным установщиком. Если установка не
+     * удалась (сеть, VPN), старый agy возвращается на место. После успешной установки
+     * печатает «было: … → стало: …» и удаляет резервную копию.
      * Официальный установщик сам не обновляет agy: он видит ~/.local/bin/agy и выходит.
      */
     fun updateCommand(): String = installScript(update = true)
@@ -134,7 +136,8 @@ object AntigravityCli {
      * --print-timeout не ставим: с ним agy обрывает ход по времени и завершает фоновые
      * задачи. На телефоне сборка (Gradle, слияние DEX) идёт дольше 10 минут, поэтому ход
      * обрывался, а файлы оставались недоделанными. Без --print-timeout agy (1.5.0+) ждёт
-     * фоновые задачи до конца; предел времени держит PocketCode (молчание 30 мин, всего 60 мин).
+     * фоновые задачи до конца; предел времени держит PocketCode (только молчание 30 мин,
+     * общего лимита нет: пока agy присылает шаги, он может работать сколько нужно).
      */
     const val RUN_FLAGS = "--dangerously-skip-permissions "
 
@@ -670,8 +673,10 @@ echo "Если патч применён, а ошибка про регион о
 """.trimIndent()
 
     /**
-     * Начало обновления: запомнить старую версию и убрать старый бинарник, обёртку и ссылку,
-     * иначе официальный установщик увидит ~/.local/bin/agy и ничего не скачает.
+     * Начало обновления: запомнить старую версию, сохранить старый бинарник, обёртку, qemu и
+     * пометку патча в резервную копию и убрать их с прежних мест, иначе официальный установщик
+     * увидит ~/.local/bin/agy и ничего не скачает. restore_old() возвращает старый agy, если
+     * установка не удалась; если копию сделать не вышло, старый agy не трогаем.
      */
     private val UPDATE_PRELUDE = """
 say "0/4 было: старая версия agy"
@@ -683,14 +688,50 @@ if command -v agy >/dev/null 2>&1; then
 fi
 [ -n "§OLD" ] || OLD="не установлен"
 echo "   было: §OLD"
-# Официальный установщик не обновляет agy, если ~/.local/bin/agy уже есть: убираем старый.
+# Старый agy сохраняем до конца установки: если сеть или VPN подведут, вернём его на место.
+BACKUP=/usr/local/libexec/.agy-backup
+HAD=0
+for P in "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy; do
+  if [ -e "§P" ] || [ -L "§P" ]; then HAD=1; fi
+done
+rm -rf "§BACKUP"
+mkdir -p "§BACKUP" 2>/dev/null || true
+if [ -d "§BACKUP" ]; then
+  cp -a /usr/local/libexec/agy "§BACKUP/real" 2>/dev/null || true
+  cp -a /usr/local/bin/agy "§BACKUP/link" 2>/dev/null || true
+  cp -a "§HOME/.local/bin/agy" "§BACKUP/home" 2>/dev/null || true
+  cp -a /usr/local/libexec/agy-qemu "§BACKUP/qemu" 2>/dev/null || true
+  cp -a /usr/local/libexec/agy-unlocker.stamp "§BACKUP/stamp" 2>/dev/null || true
+  if [ -e "§BACKUP/real" ] || [ -e "§BACKUP/link" ] || [ -e "§BACKUP/home" ]; then touch "§BACKUP/ready"; fi
+fi
+if [ "§HAD" = 1 ] && [ ! -f "§BACKUP/ready" ]; then
+  fail "не смог сохранить резервную копию старого agy (нужно около 330 МБ). Старый agy не тронут."
+fi
+restore_old() {
+  [ -f "§BACKUP/ready" ] || return 0
+  rm -f "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy /usr/local/libexec/agy-qemu /usr/local/libexec/agy-unlocker.stamp
+  F="§BACKUP/real"
+  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy 2>/dev/null || true; fi
+  F="§BACKUP/link"
+  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/bin/agy 2>/dev/null || true; fi
+  F="§BACKUP/home"
+  if [ -e "§F" ] || [ -L "§F" ]; then mkdir -p "§HOME/.local/bin"; cp -a "§F" "§HOME/.local/bin/agy" 2>/dev/null || true; fi
+  F="§BACKUP/qemu"
+  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy-qemu 2>/dev/null || true; fi
+  F="§BACKUP/stamp"
+  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy-unlocker.stamp 2>/dev/null || true; fi
+  rm -rf "§BACKUP"
+  echo "   старый agy возвращён на место: §OLD"
+}
+# Официальный установщик не обновляет agy, если ~/.local/bin/agy уже есть: убираем старый с прежних мест.
 rm -f "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy /usr/local/libexec/agy-qemu /usr/local/libexec/agy-unlocker.stamp
 """
 
-    /** Конец обновления: FIRST — версия, которую только что запустили в шаге 4/4. */
+    /** Конец обновления: FIRST — версия, которую только что запустили в шаге 4/4; копию удаляем. */
     private val UPDATE_FINALE = """
 echo ""
 echo "Обновление agy: было: §OLD → стало: §FIRST"
+rm -rf /usr/local/libexec/.agy-backup
 """
 
     private val SCRIPT = """
@@ -700,7 +741,7 @@ REAL=/usr/local/libexec/agy
 FLAG=/usr/local/libexec/agy-qemu
 MINFREE=1024000
 say() { echo ""; echo ">> §*"; }
-fail() { echo ""; echo "ОШИБКА: §*"; echo "код установки: 1"; exit 1; }
+fail() { echo ""; echo "ОШИБКА: §*"; if command -v restore_old >/dev/null 2>&1; then restore_old || true; fi; echo "код установки: 1"; exit 1; }
 free_kb() { df -Pk "§1" 2>/dev/null | awk 'NR==2{print §4}'; }
 ARCH=§(uname -m)
 case "§ARCH" in

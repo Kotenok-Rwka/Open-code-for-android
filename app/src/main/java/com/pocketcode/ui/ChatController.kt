@@ -2251,6 +2251,12 @@ class ChatController(
         }
     }
 
+    /** Самый свежий чат проекта, в котором была беседа Antigravity (agConversationId). */
+    private fun latestAntigravitySession(project: String): SessionMeta? =
+        sessionList.filter { projectOf(it) == project }.firstNotNullOfOrNull { meta ->
+            meta.takeIf { runCatching { sessions.load(it.id)?.agConversationId != null }.getOrDefault(false) }
+        }
+
     /** Возвращает false, если чата нет или он не прочитался. */
     private fun loadInto(id: String): Boolean {
         val data = sessions.load(id) ?: return false
@@ -4585,7 +4591,13 @@ class ChatController(
         get() = antigravityModeState
         set(value) {
             antigravityModeState = value
-            if (value) openCodeModeState = false
+            if (value) {
+                openCodeModeState = false
+                // При включении режима открываем прошлый чат с Antigravity, а не чужой чат.
+                if (!running && agConversationId == null) {
+                    runCatching { latestAntigravitySession(currentProject) }.getOrNull()?.let { loadInto(it.id) }
+                }
+            }
             if (!isTab) settingsStore.rawPut("antigravityMode", if (value) "1" else "0")
         }
     /**
@@ -4832,9 +4844,10 @@ class ChatController(
     }
 
     /**
-     * Обновление Antigravity CLI в Терминале: удаляет старый бинарник, ставит свежий
-     * официальным установщиком, заново кладёт обёртку и показывает «было → стало».
-     * После этого заново применяет патч AI Unlocker и показывает его результат.
+     * Обновление Antigravity CLI в Терминале: сохраняет старый agy на время установки, ставит
+     * свежий официальным установщиком, заново кладёт обёртку и показывает «было → стало».
+     * Если установка не удалась, старый agy возвращается на место. После этого заново
+     * применяет патч AI Unlocker и показывает его результат.
      */
     fun agUpdate() {
         agVerifyUrl = ""
@@ -7178,6 +7191,11 @@ class ChatController(
                 runCatching { p.waitFor(sec, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
             }
             val runStart = System.currentTimeMillis()
+            // Сборка на телефоне (Gradle, слияние DEX) идёт долго, а stream-json во время
+            // фоновой run_command молчит. Своего лимита agy не имеет (--print-timeout не ставим),
+            // общего лимита времени у PocketCode тоже нет: пока agy присылает шаги, он может
+            // работать сколько нужно. Останавливаем только по молчанию 30 мин («Стоп» работает всегда).
+            val idleMs = 30 * 60_000L
             var stepLog: List<String> = emptyList()
             var totalSteps = 0
             var totalIn = 0
@@ -7238,9 +7256,8 @@ class ChatController(
                     }
                     // Сборка на телефоне (Gradle, слияние DEX) идёт долго, а stream-json во время
                     // фоновой run_command молчит. Своего лимита agy не имеет (--print-timeout не ставим),
-                    // поэтому ждём без событий 30 мин, а всего — 60 мин; кнопка «Стоп» работает всегда.
-                    val idleMs = 30 * 60_000L
-                    val totalMs = 60 * 60_000L
+                    // общего лимита времени у PocketCode тоже нет: пока agy присылает шаги, он может
+                    // работать сколько нужно. Останавливаем только по молчанию 30 мин; «Стоп» работает всегда.
                     val pb = linuxShell.builder(agCommand(flags), workspace.root).redirectErrorStream(true)
                     // Запуск процесса и ожидание выхода — в фоне: на телефоне это может занять секунды.
                     val p = withContext(Dispatchers.IO) {
@@ -7286,19 +7303,12 @@ class ChatController(
                     try {
                         while (true) {
                             val now = System.currentTimeMillis()
-                            val leftTotal = totalMs - (now - startedAt)
-                            if (leftTotal <= 0) {
-                                timeoutMsg = "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
-                                break
-                            }
-                            val waitMs = minOf(idleMs - (now - lastEventAt), leftTotal).coerceAtLeast(1)
+                            val waitMs = (idleMs - (now - lastEventAt)).coerceAtLeast(1)
                             val item = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
                                 lines.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                             }
                             if (item == null) {
-                                timeoutMsg = if (System.currentTimeMillis() - lastEventAt >= idleMs)
-                                    "Antigravity не отвечал ${idleMs / 60_000} мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
-                                else "Antigravity работал дольше ${totalMs / 60_000} мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
+                                timeoutMsg = "Antigravity молчал ${idleMs / 60_000} мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
                                 break
                             }
                             if (item === end) break
@@ -7478,7 +7488,7 @@ class ChatController(
                     val deniedText = AntigravityCli.deniedHint(denied)
                     val text = if (timeoutMsg != null) {
                         timeoutMsg + "\n\n" + (verify ?: region ?: clientElig ?: imm ?: printTo ?:
-                            "Это не ошибка региона и не вход: agy слишком долго работал или молчал. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу, выбери модель полегче или отправь «Продолжить ответ».") +
+                            "Это не ошибка региона и не вход: agy молчал дольше ${idleMs / 60_000} мин и не присылал шаги. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу, выбери модель полегче или отправь «Продолжить ответ».") +
                             stepNote + linkNote + "\n\nВывод agy:\n" + agClean(shown.toString()).takeLast(1200).ifBlank { rawTail.ifBlank { "(пусто)" } }
                     } else {
                         val proxyNote = if (netProxy.isNotBlank()) "\n\n⚠ В «Настройки OpenCode → HTTP-прокси» задан прокси " +
@@ -8295,8 +8305,15 @@ class ChatController(
         refreshBranches()
         // Оборванный ход подхватываем всегда, даже при «Новый чат при запуске»:
         // иначе работа, ради которой приложение оставили в фоне, пропадает.
-        if (!resumeInterrupted() && !isTab && !settings.freshOnStart) {
-            sessionList.firstOrNull { projectOf(it) == currentProject }?.let { loadInto(it.id) }
+        if (!resumeInterrupted() && !isTab) {
+            val meta = when {
+                !settings.freshOnStart -> sessionList.firstOrNull { projectOf(it) == currentProject }
+                // В режиме Antigravity при открытии приложения открываем прошлый чат с Antigravity,
+                // даже если включено «Новый чат при запуске».
+                antigravityMode -> runCatching { latestAntigravitySession(currentProject) }.getOrNull()
+                else -> null
+            }
+            meta?.let { loadInto(it.id) }
         }
     }
 
