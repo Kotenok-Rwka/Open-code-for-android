@@ -4594,8 +4594,13 @@ class ChatController(
             if (value) {
                 openCodeModeState = false
                 // При включении режима открываем прошлый чат с Antigravity, а не чужой чат.
+                // Поиск читает файлы сессий, поэтому идёт в фоне.
                 if (!running && agConversationId == null) {
-                    runCatching { latestAntigravitySession(currentProject) }.getOrNull()?.let { loadInto(it.id) }
+                    val project = currentProject
+                    scope.launch {
+                        val meta = withContext(Dispatchers.IO) { runCatching { latestAntigravitySession(project) }.getOrNull() }
+                        if (meta != null && !running && agConversationId == null) loadInto(meta.id)
+                    }
                 }
             }
             if (!isTab) settingsStore.rawPut("antigravityMode", if (value) "1" else "0")
@@ -4651,6 +4656,16 @@ class ChatController(
         val t = v.trim().lowercase()
         agEffort = if (t in AntigravityCli.EFFORTS) t else ""
         settingsStore.rawPut("agEffort", agEffort)
+    }
+
+    /** Сколько минут молчания agy ждать (0 — без предела; тогда остановит только «Стоп»). */
+    var agIdleMin by mutableStateOf(
+        settingsStore.rawGet("agIdleMin")?.toIntOrNull()?.takeIf { it in AntigravityCli.IDLE_CHOICES } ?: 30
+    )
+        private set
+    fun setAgIdleMinValue(v: Int) {
+        agIdleMin = if (v in AntigravityCli.IDLE_CHOICES) v else 30
+        settingsStore.rawPut("agIdleMin", agIdleMin.toString())
     }
 
     /** Свой агент Antigravity из `agy agents`: флаг `--agent`. Пусто — основной агент. */
@@ -4840,6 +4855,8 @@ class ChatController(
             while (termBusy) kotlinx.coroutines.delay(1000)
             withContext(Dispatchers.IO) { runCatching { agEnsurePatch(force = true) } }
             agStatus = ""
+            agLatest = ""
+            settingsStore.rawPut("agVersionDay", "")
         }
     }
 
@@ -4856,7 +4873,58 @@ class ChatController(
             while (termBusy) kotlinx.coroutines.delay(1000)
             agPatch()
             agStatus = ""
+            agLatest = ""
+            settingsStore.rawPut("agVersionDay", "")
         }
+    }
+
+    /** Доступная версия agy из манифеста Google, если она новее установленной. Пусто — обновлений нет. */
+    var agLatest by mutableStateOf("")
+        private set
+
+    /**
+     * Проверка новой версии agy: не чаще раза в сутки читает манифест Google и сравнивает
+     * с `agy --version`. Ошибки сети тихо пропускаем.
+     */
+    fun checkAgVersion(force: Boolean = false) {
+        if (!linuxActive) return
+        val day = (System.currentTimeMillis() / 86_400_000L).toString()
+        if (!force && settingsStore.rawGet("agVersionDay") == day) return
+        scope.launch {
+            val raw = runCatching {
+                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version 2>&1 | head -n 1", 60)
+            }.getOrDefault("")
+            val installed = AntigravityCli.parseVersion(raw)
+            val man = withContext(Dispatchers.IO) { httpGet(AntigravityCli.MANIFEST_URL) }.orEmpty()
+            val latest = AntigravityCli.latestVersion(man)
+            agLatest = if (AntigravityCli.newerVersion(installed, latest)) latest.orEmpty() else ""
+            settingsStore.rawPut("agVersionDay", day)
+            settingsStore.rawPut("agLatest", agLatest)
+        }
+    }
+
+    /** Простой GET по https с таймаутом; null при ошибке. */
+    private fun httpGet(url: String, timeoutMs: Int = 8000): String? = runCatching {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = timeoutMs
+        c.readTimeout = timeoutMs
+        c.setRequestProperty("User-Agent", "PocketCode")
+        try {
+            if (c.responseCode !in 200..299) return@runCatching null
+            c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
+    }.getOrNull()
+
+    /**
+     * Возвращает старый agy из резервной копии, если прошлое обновление оборвалось
+     * (копия .agy-backup осталась, а agy нет).
+     */
+    private suspend fun agRecoverBackup() {
+        if (!linuxActive) return
+        val out = runCatching { runFull(AntigravityCli.recoverCommand(), 300) }.getOrDefault("")
+        if (out.contains("возвращён")) AppLog.log("AGY", "прерванное обновление: старый agy возвращён из резервной копии")
     }
 
     /** Вход в Antigravity в Терминале: печатает ссылку и ждёт код. */
@@ -7194,8 +7262,9 @@ class ChatController(
             // Сборка на телефоне (Gradle, слияние DEX) идёт долго, а stream-json во время
             // фоновой run_command молчит. Своего лимита agy не имеет (--print-timeout не ставим),
             // общего лимита времени у PocketCode тоже нет: пока agy присылает шаги, он может
-            // работать сколько нужно. Останавливаем только по молчанию 30 мин («Стоп» работает всегда).
-            val idleMs = 30 * 60_000L
+            // работать сколько нужно. Останавливаем только по молчанию (по умолчанию 30 мин,
+            // порог — в «Antigravity: настройки», 0 — без предела; «Стоп» работает всегда).
+            val idleMs = if (agIdleMin <= 0) Long.MAX_VALUE / 4 else agIdleMin * 60_000L
             var stepLog: List<String> = emptyList()
             var totalSteps = 0
             var totalIn = 0
@@ -7257,7 +7326,7 @@ class ChatController(
                     // Сборка на телефоне (Gradle, слияние DEX) идёт долго, а stream-json во время
                     // фоновой run_command молчит. Своего лимита agy не имеет (--print-timeout не ставим),
                     // общего лимита времени у PocketCode тоже нет: пока agy присылает шаги, он может
-                    // работать сколько нужно. Останавливаем только по молчанию 30 мин; «Стоп» работает всегда.
+                    // работать сколько нужно. Останавливаем только по молчанию (порог agIdleMin); «Стоп» работает всегда.
                     val pb = linuxShell.builder(agCommand(flags), workspace.root).redirectErrorStream(true)
                     // Запуск процесса и ожидание выхода — в фоне: на телефоне это может занять секунды.
                     val p = withContext(Dispatchers.IO) {
@@ -7308,7 +7377,7 @@ class ChatController(
                                 lines.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                             }
                             if (item == null) {
-                                timeoutMsg = "Antigravity молчал ${idleMs / 60_000} мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
+                                timeoutMsg = "Antigravity молчал $agIdleMin мин — запрос остановлен PocketCode. Изменения, которые агент успел записать в файлы, остались в проекте."
                                 break
                             }
                             if (item === end) break
@@ -7488,7 +7557,7 @@ class ChatController(
                     val deniedText = AntigravityCli.deniedHint(denied)
                     val text = if (timeoutMsg != null) {
                         timeoutMsg + "\n\n" + (verify ?: region ?: clientElig ?: imm ?: printTo ?:
-                            "Это не ошибка региона и не вход: agy молчал дольше ${idleMs / 60_000} мин и не присылал шаги. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу, выбери модель полегче или отправь «Продолжить ответ».") +
+                            "Это не ошибка региона и не вход: agy молчал дольше $agIdleMin мин и не присылал шаги. Проверь VPN и попробуй ещё раз; если agy запущен через qemu-aarch64 (процессор без LSE), он работает медленно — уменьши задачу, выбери модель полегче, увеличь порог молчания или выбери «без предела» в «Antigravity: настройки» или отправь «Продолжить ответ».") +
                             stepNote + linkNote + "\n\nВывод agy:\n" + agClean(shown.toString()).takeLast(1200).ifBlank { rawTail.ifBlank { "(пусто)" } }
                     } else {
                         val proxyNote = if (netProxy.isNotBlank()) "\n\n⚠ В «Настройки OpenCode → HTTP-прокси» задан прокси " +
@@ -8295,7 +8364,12 @@ class ChatController(
 
     init {
         // Все свойства класса уже инициализированы: можно трогать состояние Compose.
-        if (!isTab) scope.launch { runCatching { cleanupOld(cleanupDays) } }
+        if (!isTab) scope.launch {
+            runCatching { cleanupOld(cleanupDays) }
+            // Старый agy из копии от сорванного обновления и проверка новой версии agy.
+            runCatching { agRecoverBackup() }
+            runCatching { checkAgVersion() }
+        }
         refreshProjects()
         // Проект и его беседа OpenCode восстанавливаются после перезапуска процесса, иначе
         // первый же persist() перезаписал бы сохранённую беседу пустой и она бы потерялась.
@@ -8306,14 +8380,17 @@ class ChatController(
         // Оборванный ход подхватываем всегда, даже при «Новый чат при запуске»:
         // иначе работа, ради которой приложение оставили в фоне, пропадает.
         if (!resumeInterrupted() && !isTab) {
-            val meta = when {
-                !settings.freshOnStart -> sessionList.firstOrNull { projectOf(it) == currentProject }
-                // В режиме Antigravity при открытии приложения открываем прошлый чат с Antigravity,
-                // даже если включено «Новый чат при запуске».
-                antigravityMode -> runCatching { latestAntigravitySession(currentProject) }.getOrNull()
-                else -> null
-            }
+            val meta = if (!settings.freshOnStart) sessionList.firstOrNull { projectOf(it) == currentProject } else null
             meta?.let { loadInto(it.id) }
+            // В режиме Antigravity при открытии приложения открываем прошлый чат с Antigravity,
+            // даже если включено «Новый чат при запуске». Поиск читает файлы сессий — в фоне.
+            if (meta == null && settings.freshOnStart && antigravityMode) {
+                val project = currentProject
+                scope.launch {
+                    val m = withContext(Dispatchers.IO) { runCatching { latestAntigravitySession(project) }.getOrNull() }
+                    if (m != null && !running && currentId == null) loadInto(m.id)
+                }
+            }
         }
     }
 

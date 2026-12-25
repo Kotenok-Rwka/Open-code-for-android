@@ -34,10 +34,54 @@ object AntigravityCli {
 
         Официальный установщик — это bash-скрипт, и ему нужен glibc: на Alpine (musl) Google установку не поддерживает, поэтому для Antigravity выбери образ Ubuntu в «Проекты → Linux». Если agy падает с «Illegal instruction», у процессора нет инструкций ARMv8.1 (LSE): установщик PocketCode поставит эмулятор qemu-aarch64 и запустит agy через него (медленнее). Если это не помогло — эта сборка на телефоне не работает, это бета.
 
-        После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка». Обновить agy: Терминал → «Обновить Antigravity (бета)» — сохраняет старый agy на время установки, ставит свежий официальным установщиком, заново кладёт обёртку и патч и показывает «было → стало». Если скачать не удалось (сеть, VPN), старый agy возвращается на место; после успешной установки резервная копия удаляется.
+        После установки PocketCode применяет патч AI Unlocker (github.com/confeden/Antigravity): отключает в agy клиентскую проверку доступности аккаунта (ineligible → inexigible). Настроек у патча нет — он только переименовывает одну строку в бинарнике. Серверную ошибку региона это не убирает: нужен VPN с выходом в поддерживаемой стране (или свой прокси в такой стране). Проверить патч, прокси и IP выхода: Терминал → «Antigravity: проверка». Обновить agy: Терминал → «Обновить Antigravity (бета)» — сохраняет старый agy на время установки, ставит свежий официальным установщиком, заново кладёт обёртку и патч и показывает «было → стало». Если скачать не удалось (сеть, VPN), старый agy возвращается на место; после успешной установки резервная копия удаляется. Если же приложение закрыли посреди обновления и agy пропал, PocketCode вернёт старый agy из копии при следующем запуске. Когда у Google выходит новая версия, в «Antigravity: настройки» появляется подсказка «доступно обновление».
 
-        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы в папке проекта (/work) и запускает команды. Остановить его можно кнопкой «Стоп». Сборки и фоновые задачи agy доводит до конца: своего лимита времени (--print-timeout) PocketCode больше не ставит, и общего лимита времени у PocketCode тоже нет — пока agy присылает шаги, он может работать сколько нужно. Остановит PocketCode только молчание: если agy не отвечает 30 минут, запрос остановится.
+        В чате PocketCode запросы agy идут без запроса подтверждения (флаг --dangerously-skip-permissions, как Turbo-режим): агент сам меняет файлы в папке проекта (/work) и запускает команды. Остановить его можно кнопкой «Стоп». Сборки и фоновые задачи agy доводит до конца: своего лимита времени (--print-timeout) PocketCode больше не ставит, и общего лимита времени у PocketCode тоже нет — пока agy присылает шаги, он может работать сколько нужно. Остановит PocketCode только молчание: по умолчанию 30 минут, порог меняется в «Antigravity: настройки» (можно выбрать «без предела» — тогда остановит только «Стоп»).
     """.trimIndent()
+
+    /** Короткое начало WARNING для диалога: остальное открывается кнопкой «Подробнее». */
+    val WARNING_INTRO: String = WARNING.substringBefore("\n\n").trim()
+    /** Подробности WARNING (всё после первого абзаца). */
+    val WARNING_REST: String = WARNING.removePrefix(WARNING_INTRO).trim()
+
+    /** Порог молчания agy в минутах: 0 — без предела (остановит только «Стоп»). */
+    val IDLE_CHOICES = listOf(30, 60, 120, 480, 0)
+    fun idleLabel(min: Int): String = when {
+        min <= 0 -> "без предела"
+        min < 60 -> "$min мин"
+        min % 60 == 0 -> "${min / 60} ч"
+        else -> "$min мин"
+    }
+
+    /** Манифест последней версии agy для Linux arm64 (его же читает официальный установщик). */
+    const val MANIFEST_URL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json"
+
+    /** Версия из манифеста обновлений agy (поле "version") или null. */
+    fun latestVersion(manifest: String): String? {
+        val t = manifest.trim()
+        if (t.isEmpty()) return null
+        val o = runCatching { org.json.JSONObject(t) }.getOrNull() ?: return null
+        val v = o.optString("version").trim()
+        if (!Regex("""\d+(?:\.\d+)+\S*""").matches(v)) return null
+        return v
+    }
+
+    /** Версия agy из вывода `agy --version` (первое число вида 1.6.4) или null. */
+    fun parseVersion(output: String): String? =
+        Regex("""\d+(?:\.\d+)+\S*""").find(output)?.value
+
+    /** Есть ли новая версия: latest старше/равна installed — false. */
+    fun newerVersion(installed: String?, latest: String?): Boolean {
+        fun nums(s: String?): List<Int>? = parseVersion(s.orEmpty())?.substringBefore('-')?.split('.')?.map { it.toIntOrNull() ?: return null }
+        val a = nums(installed) ?: return false
+        val b = nums(latest) ?: return false
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (y != x) return y > x
+        }
+        return false
+    }
 
     /**
      * Короткая пометка «как Google определяет регион». Показывается всегда: в диалоге режима,
@@ -113,6 +157,11 @@ object AntigravityCli {
         SCRIPT
             .replace("§TITLE§", if (update) "обновление" else "установка")
             .replace("§VERB§", if (update) "обновлён" else "установлен")
+            .replace("§MIN§", if (update) "2048000" else "1024000")
+            .replace("§NEEDTEXT§", if (update)
+                "для обновления нужно около 1600 МБ (копия старого agy ~330 МБ, новый agy 323 МБ и запас), резервная копия ещё не создана и старый agy не тронут"
+            else
+                "для установки нужно около 1000 МБ (сам agy весит 323 МБ)")
             .replace("§PRELUDE§", if (update) UPDATE_PRELUDE else "")
             .replace("§FINALE§", if (update) UPDATE_FINALE else "")
             .replace('§', '$')
@@ -130,6 +179,31 @@ object AntigravityCli {
     fun ipCommand(): String = IP_SCRIPT.replace('§', '$')
 
     /**
+     * Возврат старого agy после сорванного обновления: копия .agy-backup осталась, а agy нет.
+     * Запускается при старте приложения; если agy на месте, ничего не делает.
+     */
+    fun recoverCommand(): String = RECOVER_SCRIPT.replace('§', '$')
+    private val RECOVER_SCRIPT = """
+BACKUP=/usr/local/libexec/.agy-backup
+[ -f "§BACKUP/ready" ] || exit 0
+if [ -f /usr/local/libexec/agy ] || [ -f "§HOME/.local/bin/agy" ]; then exit 0; fi
+echo "Найдена копия старого agy от прерванного обновления — возвращаю на место."
+rm -f "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy /usr/local/libexec/agy-qemu /usr/local/libexec/agy-unlocker.stamp
+F="§BACKUP/real"
+if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy 2>/dev/null || true; fi
+F="§BACKUP/link"
+if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/bin/agy 2>/dev/null || true; fi
+F="§BACKUP/home"
+if [ -e "§F" ] || [ -L "§F" ]; then mkdir -p "§HOME/.local/bin"; cp -a "§F" "§HOME/.local/bin/agy" 2>/dev/null || true; fi
+F="§BACKUP/qemu"
+if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy-qemu 2>/dev/null || true; fi
+F="§BACKUP/stamp"
+if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy-unlocker.stamp 2>/dev/null || true; fi
+rm -rf "§BACKUP"
+echo "старый agy возвращён после прерванного обновления"
+""".trimIndent()
+
+    /**
      * Флаги headless-запуска agy: без --dangerously-skip-permissions инструменты в `agy -p`
      * отклоняются, и агент может бесконечно пытаться их вызвать.
      *
@@ -142,7 +216,6 @@ object AntigravityCli {
     const val RUN_FLAGS = "--dangerously-skip-permissions "
 
     /** Прежние флаги с --print-timeout: нужны только для разбора старых строк и тестов. */
-    const val RUN_FLAGS_NO_TIMEOUT = "--dangerously-skip-permissions "
     const val LEGACY_RUN_FLAGS = "--dangerously-skip-permissions --print-timeout 10m "
 
     /** Старый agy не знает флагов запуска: возвращает true, если ошибка именно про них. */
@@ -668,6 +741,14 @@ if command -v curl >/dev/null 2>&1; then
 else
   echo "curl не установлен: IP не проверить."
 fi
+echo "--- резервная копия и место ---"
+if [ -f /usr/local/libexec/.agy-backup/ready ]; then
+  echo "копия старого agy от прерванного обновления: /usr/local/libexec/.agy-backup (вернётся при запуске приложения, если agy нет)"
+else
+  echo "резервной копии agy нет"
+fi
+echo -n "свободно в /usr/local: "
+df -Pk /usr/local 2>/dev/null | awk 'NR==2{print int(§4 / 1024) " МБ"}'
 echo "Если IPv4 и IPv6 в разных странах, Google может увидеть IPv6 из неподдерживаемой страны."
 echo "Если патч применён, а ошибка про регион осталась — это серверная проверка Google: патч её не снимает."
 """.trimIndent()
@@ -681,6 +762,29 @@ echo "Если патч применён, а ошибка про регион о
     private val UPDATE_PRELUDE = """
 say "0/4 было: старая версия agy"
 export PATH="§HOME/.local/bin:/usr/local/bin:§PATH"
+BACKUP=/usr/local/libexec/.agy-backup
+restore_old() {
+  [ -f "§BACKUP/ready" ] || return 0
+  rm -f "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy /usr/local/libexec/agy-qemu /usr/local/libexec/agy-unlocker.stamp
+  F="§BACKUP/real"
+  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy 2>/dev/null || true; fi
+  F="§BACKUP/link"
+  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/bin/agy 2>/dev/null || true; fi
+  F="§BACKUP/home"
+  if [ -e "§F" ] || [ -L "§F" ]; then mkdir -p "§HOME/.local/bin"; cp -a "§F" "§HOME/.local/bin/agy" 2>/dev/null || true; fi
+  F="§BACKUP/qemu"
+  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy-qemu 2>/dev/null || true; fi
+  F="§BACKUP/stamp"
+  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy-unlocker.stamp 2>/dev/null || true; fi
+  rm -rf "§BACKUP"
+  echo "   старый agy возвращён на место"
+}
+# Прошлое обновление могло оборваться (приложение закрыли): копия осталась, а agy нет —
+# сначала возвращаем старый agy, потом начинаем новое обновление.
+if [ -f "§BACKUP/ready" ] && [ ! -f /usr/local/libexec/agy ] && [ ! -f "§HOME/.local/bin/agy" ]; then
+  echo "   нахожу копию старого agy от прерванного обновления — возвращаю"
+  restore_old
+fi
 OLD=""
 if command -v agy >/dev/null 2>&1; then
   if command -v timeout >/dev/null 2>&1; then OLD=§(timeout 120 agy --version 2>&1 | head -n 1)
@@ -689,7 +793,6 @@ fi
 [ -n "§OLD" ] || OLD="не установлен"
 echo "   было: §OLD"
 # Старый agy сохраняем до конца установки: если сеть или VPN подведут, вернём его на место.
-BACKUP=/usr/local/libexec/.agy-backup
 HAD=0
 for P in "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy; do
   if [ -e "§P" ] || [ -L "§P" ]; then HAD=1; fi
@@ -707,22 +810,6 @@ fi
 if [ "§HAD" = 1 ] && [ ! -f "§BACKUP/ready" ]; then
   fail "не смог сохранить резервную копию старого agy (нужно около 330 МБ). Старый agy не тронут."
 fi
-restore_old() {
-  [ -f "§BACKUP/ready" ] || return 0
-  rm -f "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy /usr/local/libexec/agy-qemu /usr/local/libexec/agy-unlocker.stamp
-  F="§BACKUP/real"
-  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy 2>/dev/null || true; fi
-  F="§BACKUP/link"
-  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/bin/agy 2>/dev/null || true; fi
-  F="§BACKUP/home"
-  if [ -e "§F" ] || [ -L "§F" ]; then mkdir -p "§HOME/.local/bin"; cp -a "§F" "§HOME/.local/bin/agy" 2>/dev/null || true; fi
-  F="§BACKUP/qemu"
-  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy-qemu 2>/dev/null || true; fi
-  F="§BACKUP/stamp"
-  if [ -e "§F" ] || [ -L "§F" ]; then cp -a "§F" /usr/local/libexec/agy-unlocker.stamp 2>/dev/null || true; fi
-  rm -rf "§BACKUP"
-  echo "   старый agy возвращён на место: §OLD"
-}
 # Официальный установщик не обновляет agy, если ~/.local/bin/agy уже есть: убираем старый с прежних мест.
 rm -f "§HOME/.local/bin/agy" /usr/local/libexec/agy /usr/local/bin/agy /usr/local/libexec/agy-qemu /usr/local/libexec/agy-unlocker.stamp
 """
@@ -739,7 +826,7 @@ echo "=== Google Antigravity CLI (бета): §TITLE§ ==="
 LINK=/usr/local/bin
 REAL=/usr/local/libexec/agy
 FLAG=/usr/local/libexec/agy-qemu
-MINFREE=1024000
+MINFREE=§MIN§
 say() { echo ""; echo ">> §*"; }
 fail() { echo ""; echo "ОШИБКА: §*"; if command -v restore_old >/dev/null 2>&1; then restore_old || true; fi; echo "код установки: 1"; exit 1; }
 free_kb() { df -Pk "§1" 2>/dev/null | awk 'NR==2{print §4}'; }
@@ -753,12 +840,13 @@ esac
 if [ -f /etc/alpine-release ]; then
   fail "Antigravity CLI требует glibc, а в Alpine (musl) установщик Google работать не будет. Переключи образ Linux на Ubuntu в разделе «Проекты» → Linux и нажми кнопку ещё раз: папка проекта останется на месте."
 fi
-§PRELUDE§
+# Место проверяем до резервной копии: обновлению нужны и копия старого agy, и новый agy.
 F=§(free_kb /usr/local)
 [ -n "§F" ] || F=§(free_kb /tmp)
 if [ -n "§F" ] && [ "§F" -lt "§MINFREE" ] 2>/dev/null; then
-  fail "мало места: свободно §((F / 1024)) МБ, а для установки нужно около 800 МБ (сам agy весит 323 МБ). Освободи место и нажми кнопку ещё раз."
+  fail "мало места: свободно §((F / 1024)) МБ, а §NEEDTEXT§. Освободи место и нажми кнопку ещё раз."
 fi
+§PRELUDE§
 say "1/4 сеть, bash и пакеты"
 if ! command -v curl >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then

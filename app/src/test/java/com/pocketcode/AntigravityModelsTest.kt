@@ -279,16 +279,16 @@ class AntigravityModelsTest {
         // Без --print-timeout: с ним agy обрывал сборку на 10 минутах и убивал фоновые задачи.
         assertTrue(AntigravityCli.RUN_FLAGS.contains("--dangerously-skip-permissions"))
         assertFalse(AntigravityCli.RUN_FLAGS.contains("--print-timeout"))
-        assertEquals(AntigravityCli.RUN_FLAGS.trim(), AntigravityCli.RUN_FLAGS_NO_TIMEOUT.trim())
+        assertEquals("--dangerously-skip-permissions", AntigravityCli.RUN_FLAGS.trim())
         assertTrue(AntigravityCli.unknownRunFlag("flag provided but not defined: -print-timeout"))
         assertTrue(AntigravityCli.unknownRunFlag("unknown flag --dangerously-skip-permissions"))
         assertEquals(false, AntigravityCli.unknownRunFlag("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"))
         // Старый agy: убираем только тот флаг, который он не знает.
-        assertEquals(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, AntigravityCli.nextRunFlags(AntigravityCli.LEGACY_RUN_FLAGS, "flag provided but not defined: -print-timeout"))
-        assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, "unknown flag: --dangerously-skip-permissions"))
+        assertEquals(AntigravityCli.RUN_FLAGS, AntigravityCli.nextRunFlags(AntigravityCli.LEGACY_RUN_FLAGS, "flag provided but not defined: -print-timeout"))
+        assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "unknown flag: --dangerously-skip-permissions"))
         assertEquals("", AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "unknown flag: --dangerously-skip-permissions"))
         assertEquals(AntigravityCli.RUN_FLAGS, AntigravityCli.nextRunFlags(AntigravityCli.RUN_FLAGS, "network error"))
-        assertEquals(AntigravityCli.RUN_FLAGS_NO_TIMEOUT, AntigravityCli.nextRunFlags(AntigravityCli.LEGACY_RUN_FLAGS, "Error: unknown argument --print-timeout"))
+        assertEquals(AntigravityCli.RUN_FLAGS, AntigravityCli.nextRunFlags(AntigravityCli.LEGACY_RUN_FLAGS, "Error: unknown argument --print-timeout"))
         assertEquals("", AntigravityCli.nextRunFlags("", "flag provided but not defined: -print-timeout"))
     }
 
@@ -365,5 +365,55 @@ class AntigravityModelsTest {
         assertTrue(AgUnlocker.LINK.startsWith("https://github.com/confeden/Antigravity"))
         assertTrue(AgUnlocker.NOTE.contains("inexigible"))
         assertTrue(AgUnlocker.NOTE.contains("VPN"))
+    }
+
+    @Test
+    fun updateChecksSpaceBeforeBackupAndRecoversInterruptedUpdate() {
+        val install = AntigravityCli.command()
+        val update = AntigravityCli.updateCommand()
+        // Место проверяется до резервной копии; для обновления порог больше (копия + новый agy).
+        val spaceAt = update.indexOf("мало места")
+        val backupAt = update.indexOf("mkdir -p \"\$BACKUP\"")
+        assertTrue(spaceAt > 0 && backupAt > 0 && spaceAt < backupAt)
+        assertTrue(install.contains("MINFREE=1024000") && update.contains("MINFREE=2048000"))
+        assertTrue(update.contains("для обновления нужно около 1600 МБ") && install.contains("для установки нужно около 1000 МБ"))
+        // Копия от сорванного обновления возвращается и в начале следующего обновления.
+        assertTrue(update.contains("копию старого agy от прерванного обновления"))
+        assertTrue(update.indexOf("restore_old()") < update.indexOf("mkdir -p \"\$BACKUP\""))
+        // И при запуске приложения отдельной командой.
+        val rec = AntigravityCli.recoverCommand()
+        assertTrue(rec.contains(".agy-backup") && rec.contains("BACKUP/ready") && rec.contains("cp -a") && rec.contains("rm -rf"))
+        assertFalse(rec.contains("§"))
+        // «Antigravity: проверка» показывает копию и свободное место.
+        val check = AntigravityCli.checkCommand()
+        assertTrue(check.contains(".agy-backup/ready") && check.contains("свободно в /usr/local"))
+    }
+
+    @Test
+    fun readsLatestVersionFromManifestAndCompares() {
+        val man = """{"version":"1.6.4","url":"https://example/x.tar.gz"}"""
+        assertEquals("1.6.4", AntigravityCli.latestVersion(man))
+        assertEquals(null, AntigravityCli.latestVersion("not json"))
+        assertEquals(null, AntigravityCli.latestVersion("""{"version":""}"""))
+        assertEquals("1.6.4", AntigravityCli.parseVersion("agy version 1.6.4 (linux/arm64)"))
+        assertTrue(AntigravityCli.newerVersion("1.6.3", "1.6.4"))
+        assertTrue(AntigravityCli.newerVersion("1.6.9", "1.7.0"))
+        assertFalse(AntigravityCli.newerVersion("1.6.4", "1.6.4"))
+        assertFalse(AntigravityCli.newerVersion("1.7.0", "1.6.4"))
+        assertFalse(AntigravityCli.newerVersion(null, "1.6.4"))
+        assertFalse(AntigravityCli.newerVersion("1.6.4", null))
+        assertTrue(AntigravityCli.MANIFEST_URL.endsWith("/manifests/linux_arm64.json"))
+    }
+
+    @Test
+    fun idleChoicesAndWarningSplit() {
+        assertEquals(listOf(30, 60, 120, 480, 0), AntigravityCli.IDLE_CHOICES)
+        assertEquals("30 мин", AntigravityCli.idleLabel(30))
+        assertEquals("1 ч", AntigravityCli.idleLabel(60))
+        assertEquals("8 ч", AntigravityCli.idleLabel(480))
+        assertEquals("без предела", AntigravityCli.idleLabel(0))
+        assertTrue(AntigravityCli.WARNING_INTRO.startsWith("Это бета-функция"))
+        assertTrue(AntigravityCli.WARNING_REST.contains("VPN"))
+        assertEquals(AntigravityCli.WARNING_INTRO + "\n\n" + AntigravityCli.WARNING_REST, AntigravityCli.WARNING)
     }
 }

@@ -660,7 +660,12 @@ fun ChatScreen(
                                     Text("Antigravity установлен, но вход в аккаунт не выполнен.", style = MaterialTheme.typography.bodyMedium)
                                     Text("Нажми «Войти»: в Терминале появится ссылка (её можно открыть или скопировать) и поле для кода подтверждения.\n\nНужен VPN в поддерживаемой стране. Google смотрит и на страну аккаунта (условия Google + платёжный профиль), и на IP, с которого идёт запрос; если аккаунт в Германии, а ошибка осталась — проверь страну в условиях Google и в pay.google.com." + (if (vm.agStatusNote.isNotBlank()) "\n\nОтвет agy: " + vm.agStatusNote else ""), style = MaterialTheme.typography.bodySmall)
                                 }
-                                else -> Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall)
+                                else -> {
+                                    var more by remember { mutableStateOf(false) }
+                                    Text(AntigravityCli.WARNING_INTRO, style = MaterialTheme.typography.bodySmall)
+                                    if (more) Text(AntigravityCli.WARNING_REST, style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = { more = !more }) { Text(if (more) "Свернуть" else "Подробнее") }
+                                }
                             }
                             Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
                             Text(AgUnlocker.NOTE, style = MaterialTheme.typography.labelSmall)
@@ -682,7 +687,16 @@ fun ChatScreen(
             if (agWarn) androidx.compose.material3.AlertDialog(
                 onDismissRequest = { agWarn = false },
                 title = { Text(AntigravityCli.TITLE) },
-                text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall) } },
+                text = {
+                    var more by remember { mutableStateOf(false) }
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Column {
+                            Text(AntigravityCli.WARNING_INTRO, style = MaterialTheme.typography.bodySmall)
+                            if (more) Text(AntigravityCli.WARNING_REST, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { more = !more }) { Text(if (more) "Свернуть" else "Подробнее") }
+                        }
+                    }
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         agWarn = false
@@ -707,12 +721,13 @@ fun ChatScreen(
                 confirmButton = { TextButton(onClick = { agRegion = false }) { Text("Понятно") } },
             )
             if (agSettings) {
-                androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadAgAgents(); vm.loadAgMcp() }
+                androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadAgAgents(); vm.loadAgMcp(); vm.checkAgVersion() }
                 AlertDialog(
                     onDismissRequest = { agSettings = false },
                     title = { Text("Antigravity: настройки") },
                     text = {
                         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (vm.agLatest.isNotBlank()) Text("Доступно обновление agy: ${vm.agLatest}. Терминал → «Обновить Antigravity (бета)».", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                             Text("Глубина размышлений (--effort)", style = MaterialTheme.typography.titleSmall)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 (listOf("" to "авто") + AntigravityCli.EFFORTS.map { it to it }).forEach { (v, label) ->
@@ -724,6 +739,18 @@ fun ChatScreen(
                                 }
                             }
                             Text("Меньше глубина — быстрее ответ, больше — лучше рассуждения. Зависит от модели.", style = MaterialTheme.typography.labelSmall)
+                            Text("Остановка при молчании agy", style = MaterialTheme.typography.titleSmall)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AntigravityCli.IDLE_CHOICES.forEach { m ->
+                                    val label = AntigravityCli.idleLabel(m)
+                                    androidx.compose.material3.AssistChip(
+                                        border = null, colors = chipColors(),
+                                        onClick = { vm.setAgIdleMinValue(m) },
+                                        label = { Text(if (vm.agIdleMin == m) "✓ $label" else label) },
+                                    )
+                                }
+                            }
+                            Text("Пока agy присылает шаги, общего лимита времени нет. При молчании дольше выбранного времени запрос остановится (изменения в файлах останутся). «Без предела» — остановит только кнопка «Стоп».", style = MaterialTheme.typography.labelSmall)
                             Text("Свой агент (--agent)", style = MaterialTheme.typography.titleSmall)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 androidx.compose.material3.AssistChip(

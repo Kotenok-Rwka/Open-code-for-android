@@ -119,6 +119,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                         )
                         Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
                         Text(AgUnlocker.NOTE, style = MaterialTheme.typography.labelSmall)
+                        if (vm.agLatest.isNotBlank()) Text("Доступно обновление agy: ${vm.agLatest}. Нажми «Обновить Antigravity (бета)».", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AssistChip(onClick = { agWarn = true }, label = { Text("Установить Antigravity (бета)") })
                             AssistChip(onClick = { agUpdateWarn = true }, label = { Text("Обновить Antigravity (бета)") })
@@ -315,7 +316,14 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
     if (agWarn) androidx.compose.material3.AlertDialog(
         onDismissRequest = { agWarn = false },
         title = { Text(AntigravityCli.TITLE) },
-        text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { Text(AntigravityCli.WARNING, style = MaterialTheme.typography.bodySmall) } },
+        text = {
+            var more by remember { mutableStateOf(false) }
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(AntigravityCli.WARNING_INTRO, style = MaterialTheme.typography.bodySmall)
+                if (more) Text(AntigravityCli.WARNING_REST, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { more = !more }) { Text(if (more) "Свернуть" else "Подробнее") }
+            }
+        },
         confirmButton = { TextButton(onClick = { agWarn = false; vm.agInstall() }) { Text("Установить") } },
         dismissButton = { TextButton(onClick = { agWarn = false }) { Text("Отмена") } },
     )
@@ -325,7 +333,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 Text(
-                    "На время обновления PocketCode сохраняет старый agy в резервную копию, затем официальный установщик с antigravity.google скачает свежую версию, PocketCode заново положит обёртку и применит патч AI Unlocker. В выводе будет видно «было → стало». Если скачивание не пройдёт (VPN, сеть), старый agy вернётся на место; после успешной установки резервная копия удалится. Обновление работает в Ubuntu: установщик Google требует glibc, Alpine (musl) не поддерживается.",
+                    "На время обновления PocketCode сохраняет старый agy в резервную копию, затем официальный установщик с antigravity.google скачает свежую версию, PocketCode заново положит обёртку и применит патч AI Unlocker. В выводе будет видно «было → стало». Если скачивание не пройдёт (VPN, сеть) или приложение закроется посреди обновления, старый agy вернётся на место (сразу при ошибке или при следующем запуске); после успешной установки резервная копия удалится. Место проверяется до копии: нужно около 1,6 ГБ. Обновление работает в Ubuntu: установщик Google требует glibc, Alpine (musl) не поддерживается.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
