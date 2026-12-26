@@ -213,11 +213,13 @@ fun ProjectsScreen(vm: ChatController, actions: FileActions, onBack: () -> Unit)
             }
             Text(
                 if (vm.storageShared) {
-                    "Проекты лежат в памяти телефона, в папке PocketCode: их видно в любом файловом менеджере, " +
-                        "туда можно просто копировать файлы."
+                    "Проекты лежат в памяти телефона, в общей папке PocketCode: их видно в любом файловом менеджере, " +
+                        "туда можно просто копировать файлы. Но в Linux (/work) эта папка работает медленнее: сборки и команды " +
+                        "идут дольше, чем во внутренней папке приложения."
                 } else {
-                    "Проекты скрыты в закрытой папке приложения, из других программ их не видно. " +
-                        "Для свободного доступа переключись на папку PocketCode."
+                    "Проекты лежат внутри приложения: из других программ их не видно, зато Linux (/work) и сборки " +
+                        "работают заметно быстрее. Это вариант по умолчанию. Для доступа из файлового менеджера " +
+                        "можно переключиться на папку PocketCode, но там сборки медленнее."
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -250,7 +252,7 @@ fun ProjectsScreen(vm: ChatController, actions: FileActions, onBack: () -> Unit)
                         Text("Проект", style = MaterialTheme.typography.titleSmall)
                         Text("Папка, в которой работает агент. Он видит и меняет только её. У каждого проекта своя история чатов.", style = MaterialTheme.typography.bodySmall)
                         Text("Где хранятся проекты", style = MaterialTheme.typography.titleSmall)
-                        Text("«Внутри приложения» — закрытая папка, другие программы её не видят. «Папка PocketCode» — обычная папка в памяти телефона, её видно в файловом менеджере. Для неё нужен доступ ко всем файлам.", style = MaterialTheme.typography.bodySmall)
+                        Text("«Внутри приложения» — закрытая папка, другие программы её не видят, но Linux (/work) и сборки в ней работают быстрее (вариант по умолчанию). «Папка PocketCode» — обычная папка в памяти телефона, её видно в файловом менеджере, но сборки в Linux там идут медленнее. Для неё нужен доступ ко всем файлам.", style = MaterialTheme.typography.bodySmall)
                         Text("Свои файлы", style = MaterialTheme.typography.titleSmall)
                         Text("«Добавить файлы» и «Добавить папку» копируют выбранное в текущий проект. «Открыть папку телефона как проект» подключает папку без копирования: агент работает прямо в ней. «Сохранить проект в zip» выгружает результат.", style = MaterialTheme.typography.bodySmall)
                         Text("Linux и bash", style = MaterialTheme.typography.titleSmall)

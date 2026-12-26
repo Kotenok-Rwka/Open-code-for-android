@@ -422,7 +422,8 @@ class AntigravityModelsTest {
         assertEquals("1 ч", AntigravityCli.idleLabel(60))
         assertEquals("8 ч", AntigravityCli.idleLabel(480))
         assertEquals("без предела", AntigravityCli.idleLabel(0))
-        assertTrue(AntigravityCli.WARNING_INTRO.startsWith("Это бета-функция"))
+        assertTrue(AntigravityCli.WARNING_INTRO.contains("VPN"))
+        assertFalse(AntigravityCli.WARNING.contains("бета", ignoreCase = true))
         assertTrue(AntigravityCli.WARNING_REST.contains("VPN"))
         assertEquals(AntigravityCli.WARNING_INTRO + "\n\n" + AntigravityCli.WARNING_REST, AntigravityCli.WARNING)
     }

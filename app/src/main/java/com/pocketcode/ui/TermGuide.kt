@@ -208,7 +208,7 @@ object TermGuide {
         Regex("""(?i)cannot find module""") to "Не хватает пакета Node.js: поставь через npm (кнопка ниже).",
         Regex("""(?i)aapt2""") to "Gradle не запускает aapt2 на процессоре ARM. Собери APK в облаке через GitHub Actions (агент это умеет).",
         Regex("""(?i)out of memory|OutOfMemoryError|cannot allocate memory""") to "Не хватило оперативной памяти. Закрой другие приложения или уменьши нагрузку (например, `--no-daemon`).",
-        Regex("""(?i)illegal instruction|sigill|go/sigill-fail-fast""") to "Процессор не выполнил инструкцию, которую требует программа (у agy — обычно ARMv8.0 без LSE). Для agy нажми «Установить Antigravity (бета)» ещё раз: установщик поставит эмулятор qemu-aarch64.",
+        Regex("""(?i)illegal instruction|sigill|go/sigill-fail-fast""") to "Процессор не выполнил инструкцию, которую требует программа (у agy — обычно ARMv8.0 без LSE). Для agy нажми «Установить Antigravity» ещё раз: установщик поставит эмулятор qemu-aarch64.",
         Regex("""(?i)VALIDATION_REQUIRED|Verification Required|Verify your account to continue|Please verify your account""") to "Google требует подтвердить аккаунт (Verification Required). Это проверка на стороне Google, патч AI Unlocker её не снимает: открой ссылку проверки под тем же аккаунтом, подтверди его, подожди несколько минут, затем выйди («Antigravity: выйти») и войди снова («Antigravity: войти»).",
         Regex("""(?i)Eligibility check failed|Account ineligible|not eligible for Antigravity|server_oauth\.go""") to AntigravityCli.CLIENT_HINT,
         Regex("""(?i)UNSUPPORTED_LOCATION|LOCATION_NOT_ELIGIBLE|not currently available in your location|User location is not supported|not available in your country""") to AntigravityCli.REGION_HINT,
@@ -220,7 +220,7 @@ object TermGuide {
         130 to "Остановлено вручную (Ctrl+C).",
         137 to "Процесс убит системой, чаще всего из-за нехватки памяти.",
         124 to "Команда не уложилась в лимит времени и была остановлена.",
-        132 to "Процессор не выполнил инструкцию (Illegal instruction). Для agy нажми «Установить Antigravity (бета)» ещё раз: установщик поставит эмулятор qemu-aarch64.",
+        132 to "Процессор не выполнил инструкцию (Illegal instruction). Для agy нажми «Установить Antigravity» ещё раз: установщик поставит эмулятор qemu-aarch64.",
         139 to "Программа аварийно завершилась (ошибка сегментации). Для proot иногда помогает режим совместимости в настройках Linux.",
     )
 

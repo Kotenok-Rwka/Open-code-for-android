@@ -27,9 +27,12 @@ class AntigravityUsageTest {
     }
 
     @Test
-    fun shortLineAndLowFlag() {
+    fun summaryCombinesGroupsWithFiveHourFirst() {
         val g = AntigravityUsage.parse(sample)
-        assertEquals("5ч 100% · нед 81%", AntigravityUsage.line(g[0]))
+        assertEquals(
+            listOf("5ч: Gemini 100% · Claude/GPT 100%", "нед: Gemini 81% · Claude/GPT 17%"),
+            AntigravityUsage.summaryLines(g),
+        )
         assertTrue(AntigravityUsage.low(g))
         assertFalse(AntigravityUsage.low(g.take(1)))
     }

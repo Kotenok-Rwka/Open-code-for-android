@@ -51,6 +51,12 @@ import java.io.File
 
 private const val MAX_EDIT_BYTES = 1_000_000L
 
+/** Служебные файлы и папки сборки, которые по умолчанию скрыты в списке. */
+private val EXTRA_FILES = setOf(
+    ".git", ".gradle", ".idea", ".cache", ".pocketcode", "node_modules", "build", "dist",
+    "__pycache__", "venv", ".venv", "target",
+)
+
 private sealed class Loaded {
     data class Text(val content: String) : Loaded()
     data class Refused(val reason: String) : Loaded()
@@ -112,6 +118,7 @@ fun FilesScreen(
     var newKind by remember { mutableStateOf<String?>(null) } // "file" | "dir"
     var newName by remember { mutableStateOf("") }
 
+    var showExtra by remember { mutableStateOf(false) }
     var loaded by remember(dir) { mutableStateOf(false) }
     LaunchedEffect(dir, tick, refreshKey) {
         entries = withContext(Dispatchers.IO) {
@@ -437,19 +444,35 @@ fun FilesScreen(
                 }
             } else if (!loaded) {
                 SkeletonRows()
-            } else if (entries.isEmpty()) {
-                if (dir.canonicalPath != root.canonicalPath) {
-                    TextButton(onClick = { onStartHere(dir) }) { Text("Начать работу в этой папке") }
-                }
-                Text("Папка пуста.", modifier = Modifier.padding(16.dp))
             } else {
                 if (dir.canonicalPath != root.canonicalPath) {
                     TextButton(onClick = { onStartHere(dir) }, modifier = Modifier.padding(horizontal = 8.dp)) {
                         Text("Начать работу в этой папке")
                     }
                 }
-                LazyColumn(Modifier.fillMaxSize()) {
-                    items(entries, key = { it.absolutePath }) { f ->
+                val visible = if (showExtra) entries else entries.filterNot { it.name.startsWith(".") || it.name in EXTRA_FILES }
+                if (entries.isEmpty()) {
+                    Text("Папка пуста.", modifier = Modifier.padding(16.dp))
+                } else if (visible.isEmpty()) {
+                    Text("В папке только служебные файлы и папки сборки — они скрыты по умолчанию.", modifier = Modifier.padding(16.dp))
+                    TextButton(onClick = { showExtra = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text("Показать лишние файлы (${entries.size})")
+                    }
+                } else {
+                    if (entries.size > visible.size || showExtra) {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (showExtra) "Показаны все файлы, включая служебные (.git, build, node_modules…)."
+                                else "Скрыты лишние служебные файлы (.git, build, node_modules…).",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = { showExtra = !showExtra }) { Text(if (showExtra) "Скрыть" else "Показать") }
+                        }
+                    }
+                    LazyColumn(Modifier.fillMaxSize()) {
+                    items(visible, key = { it.absolutePath }) { f ->
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -472,6 +495,7 @@ fun FilesScreen(
                             TextButton(onClick = { toDelete = f }) { Text("Удалить") }
                         }
                         HorizontalDivider()
+                    }
                     }
                 }
             }

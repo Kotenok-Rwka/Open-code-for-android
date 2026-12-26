@@ -2106,6 +2106,13 @@ class ChatController(
         private set
     fun hideWelcome() { welcomeSeen = true; settingsStore.rawPut("welcomeSeen", "1") }
 
+    /** Подсказка про выбор режимов: показывается на главном экране первые 3 запуска или до «Понятно». */
+    private val modeHintRuns = settingsStore.rawGet("modeHintRuns")?.toIntOrNull() ?: 0
+    var showModeHint by mutableStateOf(!isTab && settingsStore.rawGet("modeHintDone") != "1" && modeHintRuns < 3)
+        private set
+    init { if (showModeHint) settingsStore.rawPut("modeHintRuns", (modeHintRuns + 1).toString()) }
+    fun dismissModeHint() { showModeHint = false; settingsStore.rawPut("modeHintDone", "1") }
+
     // ---------- уточнения и очередь ----------
 
     private val notes = java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -4715,8 +4722,8 @@ class ChatController(
         }
 
     /**
-     * Режим Google Antigravity CLI (`agy`) — терминальная версия Antigravity. Бета: клиент
-     * официально рассчитан на Linux с glibc, в proot на телефоне его не проверяли.
+     * Режим Google Antigravity CLI (`agy`) — терминальная версия Antigravity. Клиент
+     * рассчитан на Linux с glibc и работает в proot на телефоне.
      * Запросы идут в ту же беседу через `agy --conversation <id>`, без API-ключа приложения.
      */
     private var antigravityModeState by mutableStateOf(if (isTab) false else settingsStore.rawGet("antigravityMode") == "1")
@@ -4879,9 +4886,8 @@ class ChatController(
     var agUsageError by mutableStateOf("")
         private set
     private var agUsageLoadedAt = 0L
-    fun loadAgUsage(force: Boolean = true) {
+    fun loadAgUsage() {
         if (agUsageBusy || !linuxActive) return
-        if (!force && agUsageLoadedAt > 0 && System.currentTimeMillis() - agUsageLoadedAt < 60_000L) return
         agUsageBusy = true
         if (agUsageGroups.isEmpty()) agUsageText = "Проверяю лимиты…"
         agUsageError = ""
@@ -4905,7 +4911,7 @@ class ChatController(
     fun ensureAgUsage(maxAgeMs: Long = 5 * 60_000L) {
         if (!antigravityMode || agUsageBusy) return
         if (agUsageLoadedAt > 0 && System.currentTimeMillis() - agUsageLoadedAt < maxAgeMs) return
-        loadAgUsage(force = true)
+        loadAgUsage()
     }
 
     /**
@@ -5105,7 +5111,7 @@ class ChatController(
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { agEnsurePatch(force = true) }.getOrNull() }
             e.out = when (r) {
-                null -> "agy не установлен: сначала нажми «Установить Antigravity (бета)»."
+                null -> "agy не установлен: сначала нажми «Установить Antigravity»."
                 is AgUnlocker.Result.Patched -> "Патч AI Unlocker применён: ineligible -> inexigible (${r.count}). Клиентская проверка доступности аккаунта в agy отключена."
                 is AgUnlocker.Result.AlreadyPatched -> "Патч AI Unlocker уже применён."
                 is AgUnlocker.Result.SignatureMissing -> "В этой версии agy не нашлась строка ineligible: патч не применён (возможно, Google уже поменял проверку)."
@@ -5192,7 +5198,7 @@ class ChatController(
     private val ansi = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
 
     /** Заглушка Antigravity, пока agy не прислал текст ответа. */
-    private val agWait = "⏳ Antigravity (бета) думает… Первый ответ может идти минуту."
+    private val agWait = "⏳ Antigravity думает… Первый ответ может идти минуту."
 
     /** Убирает из текста пузыря строки заглушки «⏳ Antigravity…» и статуса. */
     private fun agClean(text: String): String =
@@ -7384,13 +7390,13 @@ class ChatController(
     }
 
     /**
-     * Antigravity CLI (бета): один запрос через `agy -p` в Linux, ответ — в тот же чат.
+     * Antigravity CLI: один запрос через `agy -p` в Linux, ответ — в тот же чат.
      * Вывод читаем по мере поступления, чтобы было видно прогресс. Ошибки объясняем
      * человеческим языком: VPN, вход и подписка — самые частые причины.
      */
     private fun sendViaAntigravity(prompt: String, images: List<Block.Image> = emptyList()) {
         if (!linuxActive) {
-            items += UiItem.Error("Режим Antigravity работает только в Linux: включи Linux в разделе «Проекты», затем в «Терминале» нажми «Установить Antigravity (бета)». Это бета-функция.")
+            items += UiItem.Error("Режим Antigravity работает только в Linux: включи Linux в разделе «Проекты», затем в «Терминале» нажми «Установить Antigravity».")
             return
         }
         if (currentId == null) currentId = UUID.randomUUID().toString()
@@ -7852,11 +7858,11 @@ class ChatController(
                             limit != null -> "Antigravity: лимит на модели Claude и GPT исчерпан.\n\n" + limit +
                                 stepNote + "\n\nВывод agy:\n" + shownErr
                             else -> (if (code == 0) "Antigravity завершил запрос без ответа." else "Antigravity завершился с кодом $code.") +
-                                stepNote + "\n\n💡 Это бета-функция. Проверь по порядку: " +
+                                stepNote + "\n\n💡 Проверь по порядку: " +
                                 "1) VPN включён, страна выхода поддерживается Google; " +
                                 "2) выполнен вход: Терминал → «Antigravity: войти»; " +
                                 "3) модель из списка доступна твоему аккаунту (на бесплатном плане выбора модели нет); " +
-                                "4) CLI установлен: Терминал → «Установить Antigravity (бета)». " +
+                                "4) CLI установлен: Терминал → «Установить Antigravity». " +
                                 "Подробности шагов — в «Ещё → Диагностика» (метка AGY).\n\nВывод:\n" + shownErr
                         }) + (if (lostConv) "\n\nБеседа на стороне Antigravity не найдена: следующий запрос начнёт новую." else "")
                     }

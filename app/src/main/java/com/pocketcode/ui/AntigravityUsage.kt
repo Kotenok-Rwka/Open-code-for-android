@@ -12,7 +12,12 @@ object AntigravityUsage {
     data class Limit(val window: String, val remaining: Int, val resetAt: String)
     data class Group(val name: String, val shortName: String, val limits: List<Limit>)
 
-    private fun order(window: String): Int = if (window == "week") 1 else 0
+    /** Сначала 5-часовые, потом недельные. */
+    fun windowRank(window: String): Int = when (window) {
+        "5h" -> 0
+        "week" -> 1
+        else -> 2
+    }
 
     fun parse(output: String): List<Group> {
         val byName = LinkedHashMap<String, MutableList<Limit>>()
@@ -32,7 +37,7 @@ object AntigravityUsage {
             byName.getOrPut(cells[0]) { ArrayList() }.add(Limit(window, pct.coerceIn(0, 100), reset))
         }
         return byName.map { (name, limits) ->
-            Group(name, shortName(name), limits.sortedBy { order(it.window) })
+            Group(name, shortName(name), limits.sortedBy { windowRank(it.window) })
         }
     }
 
@@ -50,13 +55,14 @@ object AntigravityUsage {
     private fun fullWindowName(window: String): String =
         if (window == "week") "Недельный лимит" else "5-часовой лимит"
 
-    /** Короткая строка группы для плашки: «5ч 100% · нед 81%». */
-    fun line(g: Group): String =
-        g.limits.joinToString(" · ") { "${windowName(it.window)} ${it.remaining}%" }
-
-    /** Короткая строка всех групп в одну строку. */
-    fun label(groups: List<Group>): String =
-        groups.joinToString("  |  ") { "${it.shortName}: ${line(it)}" }
+    /** Строки для плашки: сначала 5-часовые лимиты всех групп, затем недельные. */
+    fun summaryLines(groups: List<Group>): List<String> =
+        listOf("5h", "week").mapNotNull { w ->
+            val parts = groups.mapNotNull { g ->
+                g.limits.firstOrNull { it.window == w }?.let { "${g.shortName} ${it.remaining}%" }
+            }
+            if (parts.isEmpty()) null else "${windowName(w)}: " + parts.joinToString(" · ")
+        }
 
     /** Есть ли лимит, которого осталось мало (20% и меньше). */
     fun low(groups: List<Group>, threshold: Int = 20): Boolean =

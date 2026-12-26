@@ -309,6 +309,26 @@ fun ChatScreen(
                     )
                 }
             }
+            // Подсказка про режимы: первые несколько запусков объясняет, где их выбирать.
+            if (vm.showModeHint && !vm.running) {
+                androidx.compose.material3.Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Column(Modifier.padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Режимы работы", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            "Режим выбирается чипом над полем ввода (например, «Обычный ▾»). Обычный — агент PocketCode по API-ключу; OpenCode — бесплатные модели и большие задачи; План — только план; Телефон — управление экраном; Antigravity — Google Antigravity CLI в Linux (больше не бета).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { vm.dismissModeHint() }) { Text("Понятно") }
+                        }
+                    }
+                }
+            }
             // Плашка лимитов Antigravity: видна в режиме Antigravity, пока агент не работает.
             if (vm.antigravityMode && !vm.running && (vm.agUsageBusy || vm.agUsageGroups.isNotEmpty() || vm.agUsageError.isNotBlank())) {
                 val low = AntigravityUsage.low(vm.agUsageGroups)
@@ -327,9 +347,9 @@ fun ChatScreen(
                             if (!vm.agUsageBusy) Text("подробнее ▾", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (vm.agUsageGroups.isNotEmpty()) {
-                            vm.agUsageGroups.forEach { g ->
+                            AntigravityUsage.summaryLines(vm.agUsageGroups).forEach { line ->
                                 Text(
-                                    g.shortName + ": " + AntigravityUsage.line(g),
+                                    line,
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -649,16 +669,16 @@ fun ChatScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box {
+                Box(Modifier.tourAnchor("mode")) {
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), 
                         onClick = { modeMenu = true },
-                        label = { Text((if (vm.phoneMode.enabled) "Телефон" else if (vm.openCodeMode) "OpenCode" else if (vm.antigravityMode) "Antigravity β" else if (vm.planMode) "План" else "Обычный") + " ▾") },
+                        label = { Text((if (vm.phoneMode.enabled) "Телефон" else if (vm.openCodeMode) "OpenCode" else if (vm.antigravityMode) "Antigravity" else if (vm.planMode) "План" else "Обычный") + " ▾") },
                     )
                     DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
-                        listOf("Обычный", "OpenCode", "План", "Телефон", "Antigravity (бета)").forEachIndexed { i, label ->
+                        listOf("Обычный", "OpenCode", "План", "Телефон", "Antigravity").forEachIndexed { i, label ->
                             DropdownMenuItem(text = { Text(label) }, onClick = {
                                 modeMenu = false
-                                // Antigravity — бета и работает только через VPN в неподдерживаемых странах:
+                                // Antigravity в неподдерживаемых странах работает только через VPN:
                                 // сначала предупреждаем, режим включаем только после согласия
                                 if (i == 4) {
                                     vm.checkAg()
@@ -689,7 +709,7 @@ fun ChatScreen(
                     if (vm.ocCtxTokens > 60_000 && !vm.running) androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { vm.compactOcSession() }, label = { Text("Сжать ≈${vm.ocCtxTokens / 1000}к") })
                 } else if (vm.antigravityMode) {
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { modelDraft = vm.agModel.orEmpty(); vm.loadAgModels(); dlg = "agmodel" }, label = { Text(vm.agModel ?: "модель по умолчанию", maxLines = 1) }, leadingIcon = { Icon(AppIcons.Cpu, null, Modifier.size(16.dp)) })
-                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenTerminal, label = { Text("agy · бета") })
+                    androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = onOpenTerminal, label = { Text("agy") })
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { agSettings = true }, label = { Text("Настройки") })
                     androidx.compose.material3.AssistChip(border = null, colors = chipColors(), onClick = { agRegion = true }, label = { Text("Регион") })
                 } else {
@@ -733,7 +753,7 @@ fun ChatScreen(
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             when (vm.agStatus) {
                                 "checking", "" -> Text("Проверяю, установлен ли Antigravity и выполнен ли вход…", style = MaterialTheme.typography.bodySmall)
-                                "no_linux" -> Text("Antigravity работает только в Linux. Включи Linux в разделе «Проекты» → Linux, потом нажми «Установить Antigravity (бета)» в Терминале.", style = MaterialTheme.typography.bodySmall)
+                                "no_linux" -> Text("Antigravity работает только в Linux. Включи Linux в разделе «Проекты» → Linux, потом нажми «Установить Antigravity» в Терминале.", style = MaterialTheme.typography.bodySmall)
                                 "no_install" -> {
                                     Text("Antigravity CLI (agy) ещё не установлен.", style = MaterialTheme.typography.bodyMedium)
                                     Text("Что нужно сделать:\n1) установить agy — кнопка «Установить» ниже (пойдёт в Терминале);\n2) войти в Google-аккаунт — кнопка «Antigravity: войти» в Терминале: появится ссылка, её можно открыть или скопировать, и поле для кода;\n3) включить VPN в поддерживаемой стране — без него Google не пустит.\n\nУстановка займёт около 1 ГБ и пару минут. На старом ARM64 без LSE установщик сам поставит эмулятор qemu-aarch64. После установки PocketCode сам применит патч AI Unlocker (снимет клиентскую проверку доступности аккаунта в agy).", style = MaterialTheme.typography.bodySmall)
@@ -785,7 +805,7 @@ fun ChatScreen(
                         vm.openCodeMode = false; vm.planMode = false
                         vm.phoneMode.chooseEnabled(false)
                         vm.antigravityMode = true
-                    }) { Text("Включить бету") }
+                    }) { Text("Включить") }
                 },
                 dismissButton = { TextButton(onClick = { agWarn = false }) { Text("Отмена") } },
             )
@@ -809,7 +829,7 @@ fun ChatScreen(
                     title = { Text("Antigravity: настройки") },
                     text = {
                         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (vm.agLatest.isNotBlank()) Text("Доступно обновление agy: ${vm.agLatest}. Терминал → «Обновить Antigravity (бета)».", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                            if (vm.agLatest.isNotBlank()) Text("Доступно обновление agy: ${vm.agLatest}. Терминал → «Обновить Antigravity».", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                             Text("Глубина размышлений (--effort)", style = MaterialTheme.typography.titleSmall)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 (listOf("" to "авто") + AntigravityCli.EFFORTS.map { it to it }).forEach { (v, label) ->
