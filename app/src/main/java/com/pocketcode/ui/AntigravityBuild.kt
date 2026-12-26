@@ -26,6 +26,12 @@ object AntigravityBuild {
     private val TASK_RE = Regex("""^>\s*Task\s+(\S+)""")
     private val ERROR_RE = Regex("""(?:^e:\s|error:|FAILURE:|What went wrong)""")
     private val ID_RE = Regex("""[A-Za-z0-9][A-Za-z0-9_-]{0,80}""")
+    /** Задачи, которые действительно собирают APK/AAB (а не тесты и проверки). */
+    private val APK_TASK_RE = Regex("""^>\s*Task\s+\S*(?i:assemble|bundle|package|sign|apk)\S*""")
+    /** Задачи тестов и проверок: их вывод — не сборка APK. */
+    private val TEST_TASK_RE = Regex("""^>\s*Task\s+\S*(?i:test|lint|connected|jacoco)\S*""")
+    private val CMD_APK_RE = Regex("""(?i)(assemble|bundle|package|sign|apk)\w*""")
+    private val CMD_TEST_RE = Regex("""(?i)(test|check|lint|connected|jacoco)\w*""")
 
     /** Есть ли в логе признаки сборки Gradle (а не, например, запуска тестов или сервера). */
     fun looksLikeBuild(text: String): Boolean {
@@ -37,9 +43,13 @@ object AntigravityBuild {
 
     /**
      * Разбирает лог Gradle: число задач, последнюю задачу, оценку процента, ETA и ошибку.
-     * Возвращает null, если это не лог сборки.
+     * Возвращает null, если это не сборка APK: лог тестов, проверок или обычной команды Gradle
+     * без задачи сборки APK не считается. apkCommand — в командной строке сейчас идёт сборка
+     * (assemble/bundle/package), нужен для ранних стадий, пока задача assemble ещё не выведена.
+     * testCommand — сейчас идёт запуск тестов: такой лог сборкой APK не считаем.
      */
-    fun parse(text: String, elapsedSec: Long = 0): BuildProgress? {
+    fun parse(text: String, elapsedSec: Long = 0, apkCommand: Boolean = false, testCommand: Boolean = false): BuildProgress? {
+        if (testCommand) return null
         if (!looksLikeBuild(text)) return null
         var tasks = 0
         var last = ""
@@ -47,11 +57,15 @@ object AntigravityBuild {
         var done = false
         var failed = false
         var error = ""
+        var sawApk = false
+        var sawTest = false
         for (raw in text.lineSequence()) {
             val line = raw.trim()
             if (line.isEmpty()) continue
             val m = TASK_RE.find(line)
             if (m != null) {
+                if (APK_TASK_RE.containsMatchIn(line)) sawApk = true
+                if (TEST_TASK_RE.containsMatchIn(line)) sawTest = true
                 val name = m.groupValues[1].trimEnd('.', ',')
                 if (seen.add(name)) tasks++
                 last = name
@@ -61,6 +75,8 @@ object AntigravityBuild {
             if (line.contains("BUILD FAILED")) { failed = true; continue }
             if (error.isEmpty() && ERROR_RE.containsMatchIn(line)) error = line.take(160)
         }
+        if (sawTest) return null
+        if (!sawApk && !apkCommand) return null
         if (failed) done = false
         val pct = if (done) 100 else estimatePercent(last, tasks)
         val eta = if (!done && !failed && elapsedSec >= 30 && pct in 5..95) elapsedSec * (100 - pct) / pct else null
@@ -153,37 +169,61 @@ object AntigravityBuild {
         if (from > 0) text.substringAfter('\n', text) else text
     }.getOrDefault("")
 
-    /** Прогресс сборки из свежего лога фоновой задачи agy; null — нет лога или это не сборка. */
-    fun readProgress(linuxHome: File, conversationId: String?, notBeforeMs: Long, elapsedSec: Long): BuildProgress? {
+    /** Прогресс сборки APK из свежего лога фоновой задачи agy; null — нет лога или это не сборка. */
+    fun readProgress(
+        linuxHome: File,
+        conversationId: String?,
+        notBeforeMs: Long,
+        elapsedSec: Long,
+        apkCommand: Boolean = false,
+        testCommand: Boolean = false,
+    ): BuildProgress? {
         val f = newestTaskLog(linuxHome, conversationId, notBeforeMs) ?: return null
-        return parse(tail(f), elapsedSec)
+        return parse(tail(f), elapsedSec, apkCommand, testCommand)
     }
 
     /**
-     * Идёт ли сборка Gradle прямо сейчас: лог задачи обновлялся недавно, а завершения
+     * Идёт ли сборка APK прямо сейчас: лог задачи обновлялся недавно, а завершения
      * (BUILD SUCCESSFUL/FAILED) в нём ещё нет. Тогда молчание agy — это ожидание сборки.
      */
-    fun buildFresh(linuxHome: File, conversationId: String?, notBeforeMs: Long, nowMs: Long): Boolean {
+    fun buildFresh(
+        linuxHome: File,
+        conversationId: String?,
+        notBeforeMs: Long,
+        nowMs: Long,
+        apkCommand: Boolean = false,
+        testCommand: Boolean = false,
+    ): Boolean {
         val f = newestTaskLog(linuxHome, conversationId, notBeforeMs) ?: return false
         if (nowMs - f.lastModified() > 180_000) return false
-        val p = parse(tail(f)) ?: return false
+        val p = parse(tail(f), 0, apkCommand, testCommand) ?: return false
         return !p.done && !p.failed
     }
 
     /**
-     * Работает ли сейчас сборка (Gradle, Kotlin, D8, aapt2) в Linux под тем же uid.
-     * Нужно, чтобы не оборвать долгую сборку по порогу молчания agy.
+     * Что за команда Gradle выполняется сейчас, по командной строке процессов под нашим uid:
+     * "apk" — сборка APK (assemble/bundle/package), "test" — тесты и проверки, "" — неизвестно.
+     * Нужно, чтобы не показывать «сборка APK» на запуске тестов и не держать порог молчания
+     * из-за чужого или старого процесса Gradle.
      */
-    fun buildProcessRunning(): Boolean = runCatching {
+    fun commandHint(): String = runCatching {
+        var apk = false
+        var test = false
         val proc = File("/proc")
-        proc.list()?.any { name ->
-            if (name.isEmpty() || !name.all(Char::isDigit)) return@any false
+        proc.list()?.forEach { name ->
+            if (name.isEmpty() || !name.all(Char::isDigit)) return@forEach
             val cmd = runCatching {
-                File(proc, "$name/cmdline").readBytes().toString(Charsets.UTF_8)
-                    .replace('\u0000', ' ').lowercase()
-            }.getOrNull() ?: return@any false
-            cmd.isNotBlank() && (cmd.contains("gradle") || cmd.contains("kotlinc") || cmd.contains("aapt2") ||
-                cmd.contains("com.android.tools") || cmd.contains("desugar") || cmd.contains("d8 "))
-        } == true
-    }.getOrDefault(false)
+                File(proc, "$name/cmdline").readBytes().toString(Charsets.UTF_8).replace('\u0000', ' ')
+            }.getOrNull() ?: return@forEach
+            val low = cmd.lowercase()
+            if (!low.contains("gradle") && !low.contains("aapt2") && !low.contains("desugar") && !low.contains("d8 ")) return@forEach
+            if (CMD_APK_RE.containsMatchIn(low)) apk = true
+            if (CMD_TEST_RE.containsMatchIn(low)) test = true
+        }
+        when {
+            apk -> "apk"
+            test -> "test"
+            else -> ""
+        }
+    }.getOrDefault("")
 }

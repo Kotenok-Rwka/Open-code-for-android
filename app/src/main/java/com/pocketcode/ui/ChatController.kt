@@ -7454,6 +7454,8 @@ class ChatController(
                 var buildPct = 0
                 var buildStartedAt = 0L
                 var buildNotedDone = false
+                // В этой задаче уже виден запуск сборки APK (assemble/bundle/package).
+                var apkCmdSeen = false
                 val raw = StringBuilder()
                 val shown = StringBuilder()
                 var plain = StringBuilder()
@@ -7468,7 +7470,7 @@ class ChatController(
                 while (true) {
                     raw.setLength(0); shown.setLength(0); plain = StringBuilder()
                     answer = null; convId = null; evError = null; denied = emptyList(); code = -1; timeoutMsg = null
-                    buildLine = ""; buildPct = 0; buildStartedAt = 0L; buildNotedDone = false
+                    buildLine = ""; buildPct = 0; buildStartedAt = 0L; buildNotedDone = false; apkCmdSeen = false
                     // Повтор запуска с другими флагами: возвращаем заглушку вместо старого прогресса.
                     if (attempt > 0) withContext(Dispatchers.Main) {
                         if (at >= 0 && at < items.size && items[at] is UiItem.Assistant) {
@@ -7549,8 +7551,16 @@ class ChatController(
                                 val now = System.currentTimeMillis()
                                 if (buildStartedAt == 0L) buildStartedAt = now
                                 val age = ((now - buildStartedAt) / 1000).coerceAtLeast(0)
+                                val hint = withContext(Dispatchers.IO) { AntigravityBuild.commandHint() }
+                                if (hint == "apk") apkCmdSeen = true
                                 val bp = withContext(Dispatchers.IO) {
-                                    runCatching { AntigravityBuild.readProgress(agHome, convId, startedAt - 3_000, age) }.getOrNull()
+                                    runCatching {
+                                        AntigravityBuild.readProgress(
+                                            agHome, convId, startedAt - 3_000, age,
+                                            apkCommand = apkCmdSeen,
+                                            testCommand = hint == "test" && !apkCmdSeen,
+                                        )
+                                    }.getOrNull()
                                 }
                                 if (bp != null) {
                                     buildLine = AntigravityBuild.line(bp, age)
@@ -7586,8 +7596,13 @@ class ChatController(
                                 // Долгая сборка (Gradle/DEX) молчит дольше порога, но процесс ещё
                                 // работает: не обрываем её. Проверяем, жив ли Gradle/Java и свеж ли лог задачи.
                                 val building = withContext(Dispatchers.IO) {
-                                    AntigravityBuild.buildProcessRunning() ||
-                                        AntigravityBuild.buildFresh(agHome, convId, startedAt - 3_000, System.currentTimeMillis())
+                                    val hint = AntigravityBuild.commandHint()
+                                    if (hint == "apk") apkCmdSeen = true
+                                    hint == "apk" || AntigravityBuild.buildFresh(
+                                        agHome, convId, startedAt - 3_000, System.currentTimeMillis(),
+                                        apkCommand = apkCmdSeen,
+                                        testCommand = hint == "test" && !apkCmdSeen,
+                                    )
                                 }
                                 if (building && agIdleMin > 0) {
                                     lastEventAt = System.currentTimeMillis()

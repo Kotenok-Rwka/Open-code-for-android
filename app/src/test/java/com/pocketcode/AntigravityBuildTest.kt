@@ -22,7 +22,9 @@ class AntigravityBuildTest {
 
     @Test
     fun parsesTasksAndEstimatesProgress() {
-        val p = AntigravityBuild.parse(log, elapsedSec = 600)!!
+        // Без задачи сборки APK и без подтверждённой команды — это не считаем сборкой APK.
+        assertNull(AntigravityBuild.parse(log, elapsedSec = 600))
+        val p = AntigravityBuild.parse(log, elapsedSec = 600, apkCommand = true)!!
         assertEquals(5, p.tasks)
         assertEquals(":app:compileDebugJavaWithJavac", p.lastTask)
         assertTrue(p.percent in 38..99)
@@ -60,6 +62,7 @@ class AntigravityBuildTest {
         val bad = AntigravityBuild.parse(
             "> Task :app:compileDebugKotlin\ne: file.kt:10:5 Unresolved reference: Foo\nFAILURE: Build failed with an exception.\nBUILD FAILED in 2m",
             120,
+            apkCommand = true,
         )!!
         assertTrue(bad.failed)
         assertFalse(bad.done)
@@ -75,18 +78,36 @@ class AntigravityBuildTest {
     }
 
     @Test
+    fun testRunIsNotApkBuild() {
+        val tests = listOf(
+            "> Task :app:preBuild UP-TO-DATE",
+            "> Task :app:compileDebugKotlin",
+            "> Task :app:testDebugUnitTest",
+            "> Task :app:testDebugUnitTest",
+            "BUILD SUCCESSFUL in 1m",
+        ).joinToString("\n")
+        assertNull(AntigravityBuild.parse(tests))
+        // Даже если в моменте подумали, что идёт сборка, задача тестов останавливает счётчик.
+        assertNull(AntigravityBuild.parse(tests, apkCommand = true))
+        // Явный запуск тестов не считается сборкой даже без задач тестов в логе.
+        assertNull(AntigravityBuild.parse(log, apkCommand = true, testCommand = true))
+        // Обычная команда Gradle без задачи APK (например, tasks) — не сборка.
+        assertNull(AntigravityBuild.parse("> Task :app:tasks\nBUILD SUCCESSFUL in 2s"))
+    }
+
+    @Test
     fun findsNewestTaskLogOfConversation() {
         val home = File.createTempFile("agy-home", "").apply { delete(); mkdirs() }
         try {
             val dir = File(home, ".gemini/antigravity-cli/brain/c-1/.system_generated/tasks").apply { mkdirs() }
             val old = File(dir, "task-1.log").apply { writeText("> Task :app:preBuild\nBUILD SUCCESSFUL in 1s") }
             old.setLastModified(1_000L)
-            val fresh = File(dir, "task-2.log").apply { writeText("> Task :app:compileDebugKotlin\n") }
+            val fresh = File(dir, "task-2.log").apply { writeText("> Task :app:compileDebugKotlin\n> Task :app:assembleDebug\n") }
             fresh.setLastModified(System.currentTimeMillis())
 
             assertEquals(fresh, AntigravityBuild.newestTaskLog(home, "c-1", 500L))
             val p = AntigravityBuild.readProgress(home, "c-1", 500L, 100)!!
-            assertEquals(":app:compileDebugKotlin", p.lastTask)
+            assertEquals(":app:assembleDebug", p.lastTask)
             assertTrue(AntigravityBuild.buildFresh(home, "c-1", 500L, System.currentTimeMillis()))
             // Без id берётся самая свежая беседа.
             assertEquals(fresh, AntigravityBuild.newestTaskLog(home, null, 500L))
