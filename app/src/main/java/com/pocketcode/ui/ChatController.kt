@@ -4184,8 +4184,15 @@ class ChatController(
     private fun loadImage(uri: android.net.Uri): Block.Image {
         val resolver = app.contentResolver
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
-            ?: error("нет доступа к файлу")
+        // decodeStream в режиме inJustDecodeBounds всегда возвращает null, поэтому проверяем только открытие потока.
+        val boundsStream = try {
+            resolver.openInputStream(uri)
+        } catch (e: SecurityException) {
+            error("нет прав на чтение файла")
+        } catch (e: Exception) {
+            error("файл не открылся: ${e.message ?: e.javaClass.simpleName}")
+        } ?: error("нет доступа к файлу")
+        boundsStream.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("файл не картинка или формат не поддерживается")
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2400) sample *= 2
