@@ -98,6 +98,7 @@ fun ChatScreen(
     onSyncImport: () -> Unit = {},
 ) {
     var showNewChat by remember { mutableStateOf(false) }
+    var agUsageOpen by remember { mutableStateOf(false) }
     val imeOpen = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     var moreMenu by remember { mutableStateOf(false) }
     var dlg by remember { mutableStateOf("") }
@@ -122,6 +123,10 @@ fun ChatScreen(
     val pickImage = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents(),
     ) { uris -> if (uris.isNotEmpty()) vm.attachImages(uris) }
+    // Лимиты Antigravity подгружаются при входе в режим и после окончания работы агента.
+    LaunchedEffect(vm.antigravityMode, vm.running) {
+        if (vm.antigravityMode && !vm.running) vm.ensureAgUsage(if (vm.agUsageGroups.isEmpty()) 0L else 60_000L)
+    }
     // Автопрокрутка вниз только если пользователь и так внизу; читая историю выше, он остаётся на месте.
     var stick by remember { mutableStateOf(vm.chatScrollIndex() == 0) }
     // Позиция списка переживает смену экранов: возврат к чату не сбрасывает чтение в начало.
@@ -302,6 +307,38 @@ fun ChatScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            // Плашка лимитов Antigravity: видна в режиме Antigravity, пока агент не работает.
+            if (vm.antigravityMode && !vm.running && (vm.agUsageBusy || vm.agUsageGroups.isNotEmpty() || vm.agUsageError.isNotBlank())) {
+                val low = AntigravityUsage.low(vm.agUsageGroups)
+                androidx.compose.material3.Surface(
+                    color = if (low) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clickable { agUsageOpen = true },
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (vm.agUsageBusy && vm.agUsageGroups.isEmpty()) "Лимиты Antigravity: проверяю…" else "Лимиты Antigravity",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!vm.agUsageBusy) Text("подробнее ▾", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (vm.agUsageGroups.isNotEmpty()) {
+                            vm.agUsageGroups.forEach { g ->
+                                Text(
+                                    g.shortName + ": " + AntigravityUsage.line(g),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else if (vm.agUsageError.isNotBlank()) {
+                            Text(vm.agUsageError, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -833,12 +870,41 @@ fun ChatScreen(
                                 TextButton(onClick = { vm.loadAgMcp() }, enabled = !vm.agMcpBusy) { Text("Проверить MCP") }
                                 TextButton(onClick = { vm.loadAgUsage() }, enabled = !vm.agUsageBusy) { Text("Лимиты (agy usage)") }
                             }
-                            if (vm.agUsageText.isNotBlank()) Text(vm.agUsageText, style = MaterialTheme.typography.bodySmall)
+                            if (vm.agUsageGroups.isNotEmpty()) Text(AntigravityUsage.detail(vm.agUsageGroups), style = MaterialTheme.typography.bodySmall)
+                            else if (vm.agUsageText.isNotBlank()) Text(vm.agUsageText, style = MaterialTheme.typography.bodySmall)
+                            if (vm.agUsageError.isNotBlank()) Text(vm.agUsageError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             Text("Права и хуки: в чате PocketCode запускает agy с --dangerously-skip-permissions, чтобы агент не ждал подтверждений. Файл настроек agy — ~/.gemini/antigravity-cli/settings.json (permissions.allow/ask/deny, toolPermission), MCP можно добавить командой agy mcp add в Терминале, свои агенты лежат в .agents/agents/*.md.", style = MaterialTheme.typography.labelSmall)
                         }
                     },
                     confirmButton = { TextButton(onClick = { agSettings = false }) { Text("Закрыть") } },
                     dismissButton = { TextButton(onClick = { agSettings = false; onOpenTerminal() }) { Text("Терминал") } },
+                )
+            }
+            if (agUsageOpen) {
+                AlertDialog(
+                    onDismissRequest = { agUsageOpen = false },
+                    title = { Text("Лимиты Antigravity") },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (vm.agUsageBusy) Text("Проверяю лимиты…", style = MaterialTheme.typography.bodySmall)
+                            if (vm.agUsageGroups.isNotEmpty()) {
+                                vm.agUsageGroups.forEach { g ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(g.name, style = MaterialTheme.typography.titleSmall)
+                                        g.limits.forEach { l ->
+                                            Text(AntigravityUsage.limitLine(l), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                                Text("Остаток общий на все модели группы: у Gemini и у Claude/GPT лимиты отдельные. Показано, сколько осталось, а не сколько израсходовано.", style = MaterialTheme.typography.labelSmall)
+                            } else if (vm.agUsageText.isNotBlank()) {
+                                Text(vm.agUsageText, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (vm.agUsageError.isNotBlank()) Text(vm.agUsageError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { agUsageOpen = false }) { Text("Закрыть") } },
+                    dismissButton = { TextButton(onClick = { vm.loadAgUsage() }, enabled = !vm.agUsageBusy) { Text("Обновить") } },
                 )
             }
             val lastAnswer = vm.items.lastOrNull { it is UiItem.Assistant }?.let { (it as UiItem.Assistant).text }.orEmpty()

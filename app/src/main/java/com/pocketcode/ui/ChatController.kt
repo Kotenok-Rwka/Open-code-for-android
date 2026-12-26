@@ -4874,16 +4874,38 @@ class ChatController(
         private set
     var agUsageBusy by mutableStateOf(false)
         private set
-    fun loadAgUsage() {
+    var agUsageGroups by mutableStateOf<List<AntigravityUsage.Group>>(emptyList())
+        private set
+    var agUsageError by mutableStateOf("")
+        private set
+    private var agUsageLoadedAt = 0L
+    fun loadAgUsage(force: Boolean = true) {
         if (agUsageBusy || !linuxActive) return
+        if (!force && agUsageLoadedAt > 0 && System.currentTimeMillis() - agUsageLoadedAt < 60_000L) return
         agUsageBusy = true
-        agUsageText = "Проверяю лимиты…"
+        if (agUsageGroups.isEmpty()) agUsageText = "Проверяю лимиты…"
+        agUsageError = ""
         scope.launch {
-            agUsageText = runCatching {
-                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy usage 2>&1 | head -c 1200", 60)
-            }.getOrDefault("не удалось запустить agy usage").trim().ifBlank { "agy ничего не ответил про лимиты (нужна версия 1.5.22 или новее)." }
+            val out = runCatching {
+                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy usage 2>&1 | head -c 4000", 60)
+            }.getOrNull()
+            agUsageText = out?.trim().orEmpty()
+            val groups = AntigravityUsage.parse(agUsageText)
+            when {
+                out == null -> agUsageError = "не удалось запустить agy usage"
+                groups.isEmpty() -> agUsageText = agUsageText.ifBlank { "agy ничего не ответил про лимиты (нужна версия 1.5.22 или новее)." }
+            }
+            agUsageGroups = groups
+            agUsageLoadedAt = if (groups.isNotEmpty()) System.currentTimeMillis() else 0L
             agUsageBusy = false
         }
+    }
+
+    /** Подгружает лимиты Antigravity, если их ещё нет или данные устарели. */
+    fun ensureAgUsage(maxAgeMs: Long = 5 * 60_000L) {
+        if (!antigravityMode || agUsageBusy) return
+        if (agUsageLoadedAt > 0 && System.currentTimeMillis() - agUsageLoadedAt < maxAgeMs) return
+        loadAgUsage(force = true)
     }
 
     /**
