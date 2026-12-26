@@ -187,8 +187,13 @@ private fun AnnotatedString.Builder.appendInline(s: String, codeBg: Color, linkC
                 if (close > i && paren > close) {
                     val label = s.substring(i + 1, close)
                     val url = s.substring(close + 2, paren).trim()
-                    val style = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
-                    withLink(LinkAnnotation.Url(url, style)) { append(label) }
+                    if (SafeLinks.allowed(url)) {
+                        val style = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
+                        withLink(LinkAnnotation.Url(url, style)) { append(label) }
+                    } else {
+                        // Пути к файлам и прочие не-http ссылки показываем текстом: клик по ним ронял приложение.
+                        withStyle(SpanStyle(color = linkColor)) { append(label) }
+                    }
                     i = paren + 1
                 } else {
                     append(c); i++

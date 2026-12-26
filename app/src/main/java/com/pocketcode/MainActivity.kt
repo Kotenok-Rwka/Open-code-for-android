@@ -1044,6 +1044,7 @@ private fun AppTheme(content: @Composable () -> Unit) {
                 CompositionLocalProvider(
                     com.pocketcode.ui.LocalMonoFontFamily provides monoFont,
                     com.pocketcode.ui.LocalStrokeWidth provides appearance.strokeWidth.toFloat(),
+                    androidx.compose.ui.platform.LocalUriHandler provides androidx.compose.runtime.remember(context) { com.pocketcode.ui.SafeLinks.handler(context.applicationContext) },
                     content = content,
                 )
             }
