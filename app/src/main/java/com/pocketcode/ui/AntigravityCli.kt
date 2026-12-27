@@ -267,6 +267,68 @@ echo "старый agy возвращён после прерванного об
         return current
     }
 
+    /** Число токенов с пробелами: 13 051, 1 048 576. */
+    fun tokens(n: Int): String {
+        if (n <= 0) return "0"
+        return n.toString().reversed().chunked(3).joinToString(" ").reversed()
+    }
+
+    /** Сколько токенов реально ушло в модель на шаге: вход + кэш промпта. Это и есть размер контекста. */
+    fun contextTokens(input: Int, cacheRead: Int, cacheWrite: Int = 0): Int =
+        input.coerceAtLeast(0) + cacheRead.coerceAtLeast(0) + cacheWrite.coerceAtLeast(0)
+
+    /** Человеческое объяснение инструмента agy: чем модель занимается. Пусто для пустого имени. */
+    fun describeTool(toolName: String): String {
+        val n = toolName.trim().lowercase(java.util.Locale.ROOT)
+        if (n.isEmpty()) return ""
+        return when {
+            n == "run_command" || n == "bash" || n == "shell" || n == "execute_command" -> "запускает команду"
+            n == "view_file" || n == "read_file" || n == "read_file_content" -> "читает файл"
+            n == "write_to_file" || n == "write_file" || n == "create_file" -> "пишет файл"
+            n == "replace_file_content" || n == "multi_replace_file_content" || n == "edit_file" ||
+                n == "apply_patch" || n == "sed_file" -> "правит файл"
+            n == "list_dir" || n == "list_directory" || n == "list_files" -> "смотрит папку"
+            n == "find_by_name" || n == "find_files" || n == "glob" -> "ищет файлы"
+            n == "grep_search" || n == "search_files" || n == "code_search" || n == "grep" -> "ищет в файлах"
+            n == "search_web" || n == "web_search" -> "ищет в интернете"
+            n.startsWith("read_url") || n == "fetch_url" || n == "open_url" -> "читает страницу в интернете"
+            n.startsWith("browser_") -> "работает в браузере"
+            n == "invoke_subagent" || n == "manage_subagents" -> "запускает помощника (подагента)"
+            n == "ask_question" || n == "ask_user" -> "задаёт вопрос"
+            n == "schedule" || n == "manage_task" -> "управляет фоновой задачей"
+            n == "finish" -> "завершает задачу"
+            n == "call_mcp_tool" || n.startsWith("mcp_") -> "вызывает инструмент MCP-сервера"
+            n.contains("command") || n.contains("shell") -> "выполняет команду"
+            n.contains("search") || n.contains("grep") || n.contains("find") -> "ищет"
+            n.contains("write") || n.contains("edit") || n.contains("replace") || n.contains("patch") -> "меняет файлы"
+            n.contains("read") || n.contains("view") -> "читает"
+            n.contains("list") -> "смотрит список"
+            else -> "работает инструментом"
+        }
+    }
+
+    /** Человеческое объяснение типа шага agy (step_type). */
+    fun describeStep(stepType: String): String = when (stepType.trim().lowercase(java.util.Locale.ROOT)) {
+        "agent_response" -> "думает и пишет ответ"
+        "tool" -> "работает с инструментом"
+        "subagent" -> "работает помощник (подагент)"
+        "system_message" -> "служебное сообщение"
+        "checkpoint" -> "сжимает историю (чекпойнт)"
+        "user_input" -> "принял запрос"
+        "finish" -> "завершает задачу"
+        else -> ""
+    }
+
+    /** Строка шага с пояснением: «читает файл: read_file — /work/a.py · 1.2 с». */
+    fun toolLine(mark: String, toolName: String, toolDetail: String, duration: String = ""): String {
+        val name = toolName.trim().ifBlank { "инструмент" }
+        val d = toolDetail.trim()
+        val raw = name + if (d.isNotEmpty()) " — $d" else ""
+        val desc = describeTool(toolName)
+        val head = if (desc.isNotEmpty()) "$desc: $raw" else raw
+        return "$mark $head$duration"
+    }
+
     /** Короткая строка из ответа ipinfo.io: адрес, страна, город и провайдер. */
     fun parseIpInfo(raw: String): String? {
         val t = raw.trim()
@@ -339,6 +401,10 @@ fi
         val inputTokens: Int = 0,
         val outputTokens: Int = 0,
         val thinkingTokens: Int = 0,
+        /** Прочитано из кэша промпта: входит в контекст вместе с inputTokens. */
+        val cacheReadTokens: Int = 0,
+        /** Записано в кэш промпта (если agy присылает это поле). */
+        val cacheWriteTokens: Int = 0,
         val deniedActions: List<String> = emptyList(),
         val finishedReason: String = "",
         /** Папка, которую agy считает рабочей (из события init). */
@@ -463,6 +529,7 @@ fi
                 val state = s.optString("state").trim().uppercase()
                 val usage = s.optJSONObject("usage")
                 fun tk(k: String) = usage?.optInt(k, 0) ?: 0
+                val cacheWrite = tk("cache_creation_tokens") + tk("cache_creation_input_tokens")
                 val subs = s.optJSONObject("subagent_info")?.optJSONArray("subagents")?.let { arr ->
                     (0 until arr.length()).mapNotNull { i ->
                         val so = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -492,6 +559,8 @@ fi
                     inputTokens = tk("input_tokens"),
                     outputTokens = tk("output_tokens"),
                     thinkingTokens = tk("thinking_tokens"),
+                    cacheReadTokens = tk("cache_read_tokens"),
+                    cacheWriteTokens = cacheWrite,
                 )
             }
             "result" -> {
@@ -502,6 +571,7 @@ fi
                 var err = r.optString("error").trim()
                 if (err.isEmpty() && !ok) err = response.trim().ifBlank { status }
                 val usage = r.optJSONObject("usage")
+                val cacheWrite = (usage?.optInt("cache_creation_tokens", 0) ?: 0) + (usage?.optInt("cache_creation_input_tokens", 0) ?: 0)
                 val denied = r.optJSONArray("denied_actions")?.let { arr ->
                     (0 until arr.length()).mapNotNull { i ->
                         val d = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -517,6 +587,8 @@ fi
                     inputTokens = usage?.optInt("input_tokens", 0) ?: 0,
                     outputTokens = usage?.optInt("output_tokens", 0) ?: 0,
                     thinkingTokens = usage?.optInt("thinking_tokens", 0) ?: 0,
+                    cacheReadTokens = usage?.optInt("cache_read_tokens", 0) ?: 0,
+                    cacheWriteTokens = cacheWrite,
                     deniedActions = denied,
                     finishedReason = r.optString("finished_reason").trim(),
                 )
@@ -567,7 +639,9 @@ fi
     fun progressLine(toolName: String, toolDetail: String): String {
         val name = toolName.trim().ifBlank { "инструмент" }
         val d = toolDetail.trim()
-        return "⏳ Antigravity: " + name + (if (d.isNotEmpty()) " — " + d else "") + "…"
+        val raw = name + (if (d.isNotEmpty()) " — " + d else "")
+        val desc = describeTool(toolName)
+        return "⏳ Antigravity: " + (if (desc.isNotEmpty()) desc + " · " else "") + raw + "…"
     }
 
     /** Время словами: «45 с», «2 мин 10 с», «1 ч 5 мин». */

@@ -329,8 +329,8 @@ fun ChatScreen(
                     }
                 }
             }
-            // Плашка лимитов Antigravity: видна в режиме Antigravity, пока агент не работает.
-            if (vm.antigravityMode && !vm.running && (vm.agUsageBusy || vm.agUsageGroups.isNotEmpty() || vm.agUsageError.isNotBlank())) {
+            // Плашка лимитов и контекста Antigravity: видна в режиме Antigravity, пока агент не работает.
+            if (vm.antigravityMode && !vm.running && (vm.agUsageBusy || vm.agUsageGroups.isNotEmpty() || vm.agUsageError.isNotBlank() || vm.agContextTokens > 0)) {
                 val low = AntigravityUsage.low(vm.agUsageGroups)
                 androidx.compose.material3.Surface(
                     color = if (low) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -358,6 +358,13 @@ fun ChatScreen(
                         } else if (vm.agUsageError.isNotBlank()) {
                             Text(vm.agUsageError, style = MaterialTheme.typography.labelSmall)
                         }
+                        if (vm.agContextTokens > 0) {
+                            Text(
+                                "Контекст беседы: ${AntigravityCli.tokens(vm.agContextTokens)} токенов",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -379,6 +386,7 @@ fun ChatScreen(
                                     onAnswer = { answers -> vm.answerQuestionCards(i, answers) },
                                     live = vm.running && i == lastItemIndex,
                                     projectRoot = java.io.File(vm.workspacePath),
+                                    loadThumb = { vm.videoThumb(it) },
                                 )
                                 if (item is UiItem.Assistant && !item.text.startsWith("⏳") && !(vm.running && i == lastItemIndex)) {
                                     Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 2.dp)) {
@@ -906,6 +914,10 @@ fun ChatScreen(
                     title = { Text("Лимиты Antigravity") },
                     text = {
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (vm.agContextTokens > 0) {
+                                Text("Контекст беседы: ${AntigravityCli.tokens(vm.agContextTokens)} токенов", style = MaterialTheme.typography.bodySmall)
+                                Text("Сколько токенов ушло в модель на последнем ответе (вход + кэш промпта). Это и есть размер контекста беседы: agy на каждом шаге заново отправляет его модели. Размер окна модели в потоке agy не передаётся.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             if (vm.agUsageBusy) Text("Проверяю лимиты…", style = MaterialTheme.typography.bodySmall)
                             if (vm.agUsageGroups.isNotEmpty()) {
                                 vm.agUsageGroups.forEach { g ->
@@ -1662,6 +1674,7 @@ private fun ItemView(
     onAnswer: (List<Pair<String, String>>) -> Unit,
     live: Boolean = false,
     projectRoot: java.io.File? = null,
+    loadThumb: (suspend (java.io.File) -> java.io.File?)? = null,
 ) {
     when (item) {
         // Карточка вопросов рисуется здесь же: отдельный вызов в ленте делал эту ветку недостижимой.
@@ -1721,7 +1734,7 @@ private fun ItemView(
                     InlineChatImages(item.text, projectRoot, modifier = Modifier.fillMaxWidth())
                     // Карточку видео показываем только в готовом ответе, а не в живом прогрессе agy:
                     // иначе она появляется посреди шагов и ошибок, как только агент упомянет файл .mp4.
-                    if (!live) InlineChatVideos(item.text, projectRoot, modifier = Modifier.fillMaxWidth())
+                    if (!live) InlineChatVideos(item.text, projectRoot, modifier = Modifier.fillMaxWidth(), loadThumb = loadThumb)
                 }
                 // Метаданные вынесены за пределы пузыря сообщения: поверх текста они его перекрывали.
                 // Кнопка появляется только по нажатию на время — в обычном режиме ничего не накладывается.

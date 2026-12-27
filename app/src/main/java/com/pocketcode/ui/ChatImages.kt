@@ -6,12 +6,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -50,9 +56,18 @@ object ChatImages {
     }
 }
 
-/** Готовое видео прямо в чате: превью по имени файла и кнопка «Поделиться». Файл остаётся в проекте. */
+/**
+ * Готовое видео прямо в чате: превью первого кадра (если получится), имя файла и кнопки
+ * «Открыть» / «Поделиться». Файл остаётся в проекте. Без ffmpeg превью просто нет —
+ * карточка всё равно работает.
+ */
 @Composable
-fun InlineChatVideos(text: String, projectRoot: File, modifier: Modifier = Modifier) {
+fun InlineChatVideos(
+    text: String,
+    projectRoot: File,
+    modifier: Modifier = Modifier,
+    loadThumb: (suspend (File) -> File?)? = null,
+) {
     val names = remember(text) { ChatImages.findVideos(text) }
     if (names.isEmpty()) return
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -66,6 +81,27 @@ fun InlineChatVideos(text: String, projectRoot: File, modifier: Modifier = Modif
                 ),
             ) {
                 Column(Modifier.padding(10.dp)) {
+                    if (loadThumb != null) {
+                        var thumb by remember(file.absolutePath, file.length(), file.lastModified()) { mutableStateOf<File?>(null) }
+                        LaunchedEffect(file.absolutePath, file.length(), file.lastModified()) {
+                            if (thumb == null) thumb = runCatching { loadThumb(file) }.getOrNull()
+                        }
+                        val thumbPath = thumb?.absolutePath
+                        val bmp = remember(thumbPath) {
+                            if (thumbPath == null) null else runCatching { BitmapFactory.decodeFile(thumbPath) }.getOrNull()
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Первый кадр видео ${file.name}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 190.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
                     Text("🎬 ${file.name}", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
                     Text(formatBytes(file.length()), style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                         color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)

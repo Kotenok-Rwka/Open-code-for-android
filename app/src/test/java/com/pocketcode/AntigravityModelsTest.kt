@@ -351,6 +351,26 @@ class AntigravityModelsTest {
         assertTrue(AntigravityCli.deniedHint(denied.deniedActions)!!.contains("command"))
         val textField = AntigravityCli.parseEvent("""{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"agent_response","text":"кусок"}}""")!!
         assertEquals("кусок", textField.textDelta)
+        val cached = AntigravityCli.parseEvent("""{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","usage":{"input_tokens":1200,"cache_read_tokens":11800,"output_tokens":50}}}""")!!
+        assertEquals(11800, cached.cacheReadTokens)
+        assertEquals(13000, AntigravityCli.contextTokens(cached.inputTokens, cached.cacheReadTokens, cached.cacheWriteTokens))
+        assertEquals("13 000", AntigravityCli.tokens(13000))
+        assertEquals("1 048 576", AntigravityCli.tokens(1_048_576))
+    }
+
+    @Test
+    fun explainsToolStepsInPlainWords() {
+        assertEquals("запускает команду", AntigravityCli.describeTool("run_command"))
+        assertEquals("читает файл", AntigravityCli.describeTool("view_file"))
+        assertEquals("пишет файл", AntigravityCli.describeTool("write_to_file"))
+        assertEquals("ищет в файлах", AntigravityCli.describeTool("grep_search"))
+        assertEquals("ищет в интернете", AntigravityCli.describeTool("search_web"))
+        assertEquals("", AntigravityCli.describeTool(""))
+        assertEquals("работает инструментом", AntigravityCli.describeTool("custom_tool"))
+        assertTrue(AntigravityCli.describeStep("checkpoint").contains("сжимает"))
+        val line = AntigravityCli.toolLine("✅", "view_file", "/work/a.py", " · 1.2 с")
+        assertTrue(line.contains("читает файл") && line.contains("view_file — /work/a.py") && line.endsWith("1.2 с"))
+        assertTrue(AntigravityCli.progressLine("run_command", "ls -la").contains("запускает команду"))
     }
 
     @Test

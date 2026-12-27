@@ -1442,6 +1442,7 @@ class ChatController(
         ocSessionTitle = ""
         agConversationId = null
         agLastInputTokens = 0
+        agContextTokens = 0
         agModel = null
         loadOcProject()
         refreshProjects()
@@ -1818,6 +1819,7 @@ class ChatController(
         contextUsed = 0
         agConversationId = null
         agLastInputTokens = 0
+        agContextTokens = 0
     }
 
     /**
@@ -2291,6 +2293,7 @@ class ChatController(
         currentId = data.id
         agConversationId = data.agConversationId
         agLastInputTokens = 0
+        agContextTokens = 0
         agModel = data.agModel
         updateContextUsage()
         streamingIndex = null
@@ -4755,6 +4758,10 @@ class ChatController(
     /** Вход последнего шага Antigravity (токены): по нему решаем, не пора ли начать новую беседу. */
     private var agLastInputTokens = 0
 
+    /** Сколько токенов занимает контекст беседы Antigravity: вход + кэш последнего ответа модели. */
+    var agContextTokens by mutableIntStateOf(0)
+        private set
+
     /** Ограничения Gradle для телефона записаны в этом запуске приложения. */
     private var gradleLimitsTuned = false
 
@@ -4932,6 +4939,53 @@ class ChatController(
         val ok = out.contains("PC_FFMPEG_OK")
         AppLog.log("AGY", if (ok) "ffmpeg установлен" else "ffmpeg не установлен: " + out.trim().takeLast(300))
         return ok
+    }
+
+    /**
+     * Превью первого кадра видео для карточки в чате: ffmpeg из Linux вырезает один кадр
+     * в кэш приложения. Если ffmpeg ещё не установлен или Linux выключен — null,
+     * карточка тогда показывается без превью.
+     */
+    suspend fun videoThumb(file: File): File? = withContext(Dispatchers.IO) {
+        if (!linuxActive || !linuxEnv.isInstalled()) return@withContext null
+        val root = runCatching { workspace.root.canonicalFile }.getOrNull() ?: return@withContext null
+        val f = runCatching { file.canonicalFile }.getOrNull() ?: return@withContext null
+        val rel = runCatching { f.relativeTo(root).path }.getOrNull().orEmpty()
+        if (rel.isEmpty() || rel.startsWith("..")) return@withContext null
+        val cache = File(app.cacheDir, "video_thumbs").apply { mkdirs() }
+        val key = Integer.toHexString((rel + "|" + f.length() + "|" + f.lastModified()).hashCode())
+        val out = File(cache, "v_$key.jpg")
+        if (out.isFile && out.length() > 0) return@withContext out
+        val have = try {
+            runFull(proxyEnv() + "command -v ffmpeg >/dev/null 2>&1 && echo PC_FFMPEG_OK", 15)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            ""
+        }
+        if (!have.contains("PC_FFMPEG_OK")) return@withContext null
+        val tmpRel = "tmp/pc_thumb_$key.jpg"
+        val tmpHost = File(linuxEnv.rootfs, tmpRel)
+        val q = "'" + ("/work/" + rel).replace("'", "'\\''") + "'"
+        val cmd = "mkdir -p /tmp; rm -f /$tmpRel; ffmpeg -y -nostdin -loglevel error -ss 0 -i $q -frames:v 1 " +
+            "-vf \"scale='min(480,iw)':-2\" /$tmpRel >/dev/null 2>&1; [ -s /$tmpRel ] && echo PC_THUMB_OK"
+        val res = try {
+            runFull(cmd, 60)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            ""
+        }
+        val done = if (res.contains("PC_THUMB_OK") && tmpHost.isFile) {
+            runCatching {
+                val tmpOut = File(cache, "v_$key.tmp")
+                tmpHost.copyTo(tmpOut, overwrite = true)
+                if (tmpOut.renameTo(out)) out else { tmpOut.delete(); null }
+            }.getOrNull()
+        } else null
+        runCatching { tmpHost.delete() }
+        AppLog.log("AGY", if (done != null) "превью видео готово: $rel" else "превью видео не получилось: $rel")
+        done
     }
 
     /** Подгружает лимиты Antigravity, если их ещё нет или данные устарели. */
@@ -7433,7 +7487,8 @@ class ChatController(
             val big = agLastInputTokens
             agConversationId = null
             agLastInputTokens = 0
-            items += UiItem.Notice("Контекст беседы Antigravity вырос до ${big / 1000} тыс. токенов: каждый шаг снова отправляет их модели и сжигает лимит. Начинаю новую беседу — если нужно, коротко повтори, что уже сделано.")
+            agContextTokens = 0
+            items += UiItem.Notice("Контекст беседы Antigravity вырос до ${AntigravityCli.tokens(big)} токенов: каждый шаг снова отправляет их модели и сжигает лимит. Начинаю новую беседу — если нужно, коротко повтори, что уже сделано.")
         }
         // Фото сохраняем файлами в проект: agy откроет их инструментом чтения по пути из подсказки.
         val photoNames = saveCliPhotos(images)
@@ -7492,6 +7547,7 @@ class ChatController(
             var totalSteps = 0
             var totalIn = 0
             var totalOut = 0
+            var totalCtx = 0
             try {
                 withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
                 // Ограничения Gradle для телефона (без демонов, 2 сборщика, 1,5 ГБ памяти)
@@ -7549,6 +7605,8 @@ class ChatController(
                     var tokIn = 0
                     var tokOut = 0
                     var tokThink = 0
+                    var tokCache = 0
+                    var tokCtx = 0
                     val stepLines = ArrayDeque<String>()
                     fun addStep(s: String) {
                         stepLines.addLast(s)
@@ -7641,7 +7699,9 @@ class ChatController(
                             val st = status.removePrefix("⏳ Antigravity: ").trimEnd('…').trim()
                             withContext(Dispatchers.Main) {
                                 runStats = "Antigravity · $el" + (if (steps > 0) " · шагов $steps" else "") +
-                                    (if (tokIn + tokOut > 0) " · вход $tokIn · выход $tokOut" else "") +
+                                    (if (tokCtx > 0) " · контекст " + AntigravityCli.tokens(tokCtx) + " ток." +
+                                        (if (tokOut > 0) " · выход $tokOut" else "")
+                                    else if (tokIn + tokOut > 0) " · вход $tokIn · выход $tokOut" else "") +
                                     (if (buildLine.isNotEmpty()) " · 🔨 " + (if (buildPct >= 100) "готово" else "$buildPct%") else "")
                                 liveThought = "Antigravity: " + st.ifEmpty { if (buildLine.isNotEmpty()) "сборка APK" else "работает" } + " · $el"
                             }
@@ -7723,8 +7783,11 @@ class ChatController(
                                 evError = "print timeout (finished_reason=print_timeout)"
                             }
                             if (ev.stepIndex >= 0) steps = maxOf(steps, ev.stepIndex + 1)
-                            if (ev.state == "DONE" && ev.inputTokens > 0) {
+                            if (ev.state == "DONE" && (ev.inputTokens > 0 || ev.cacheReadTokens > 0)) {
                                 tokIn = ev.inputTokens; tokOut = ev.outputTokens; tokThink = ev.thinkingTokens
+                                tokCache = ev.cacheReadTokens
+                                tokCtx = AntigravityCli.contextTokens(ev.inputTokens, ev.cacheReadTokens, ev.cacheWriteTokens)
+                                agContextTokens = tokCtx
                             }
                             if (ev.deniedActions.isNotEmpty()) denied = ev.deniedActions
                             if (ev.textDelta.isNotEmpty()) {
@@ -7738,7 +7801,7 @@ class ChatController(
                             when {
                                 ev.stepType == "tool" && ev.state == "ACTIVE" -> {
                                     status = AntigravityCli.progressLine(ev.toolName, ev.toolDetail)
-                                    addStep("⚙️ " + ev.toolName.ifBlank { "инструмент" } + (if (ev.toolDetail.isNotBlank()) " — " + ev.toolDetail else ""))
+                                    addStep(AntigravityCli.toolLine("⚙️", ev.toolName, ev.toolDetail))
                                     AppLog.log("AGY", "шаг ${ev.stepIndex}: ${ev.toolName} ${ev.toolDetail}".take(300))
                                     paint()
                                 }
@@ -7747,7 +7810,7 @@ class ChatController(
                                     val mark = if (ev.state == "ERROR") "⚠️" else "✅"
                                     val lastLine = stepLines.lastOrNull()
                                     if (lastLine != null && ev.toolName.isNotBlank() && lastLine.contains(ev.toolName)) stepLines.removeLast()
-                                    addStep(mark + " " + ev.toolName.ifBlank { "инструмент" } + (if (ev.toolDetail.isNotBlank()) " — " + ev.toolDetail else "") + dur)
+                                    addStep(AntigravityCli.toolLine(mark, ev.toolName, ev.toolDetail, dur))
                                     status = "модель отвечает…"
                                     paint()
                                 }
@@ -7757,14 +7820,17 @@ class ChatController(
                                     AppLog.log("AGY", "шаг ${ev.stepIndex}: подагент ${ev.toolDetail}".take(300))
                                     paint()
                                 }
-                                ev.stepType == "agent_response" && ev.state == "DONE" && ev.inputTokens > 0 -> {
-                                    addStep("🧠 ответ: вход ${ev.inputTokens} · выход ${ev.outputTokens} · мысли ${ev.thinkingTokens}")
+                                ev.stepType == "agent_response" && ev.state == "DONE" && (ev.inputTokens > 0 || ev.cacheReadTokens > 0) -> {
+                                    val ctx = AntigravityCli.contextTokens(ev.inputTokens, ev.cacheReadTokens, ev.cacheWriteTokens)
+                                    val cacheNote = if (ev.cacheReadTokens > 0) " (вход ${ev.inputTokens} + кэш ${ev.cacheReadTokens})" else ""
+                                    addStep("🧠 контекст " + AntigravityCli.tokens(ctx) + " токенов" + cacheNote +
+                                        " · выход ${ev.outputTokens}" + (if (ev.thinkingTokens > 0) " · мысли ${ev.thinkingTokens}" else ""))
                                     status = ""
                                     paint()
                                 }
                                 ev.stepType.isNotEmpty() && ev.stepType != "agent_response" && ev.stepType != "tool" &&
                                     ev.state == "ACTIVE" -> {
-                                    status = "⏳ Antigravity работает…"
+                                    status = "⏳ Antigravity: " + AntigravityCli.describeStep(ev.stepType).ifEmpty { "работает" } + "…"
                                     paint()
                                 }
                             }
@@ -7777,6 +7843,7 @@ class ChatController(
                     stepLog = stepLines.toList()
                     totalSteps = steps
                     if (tokIn + tokOut > 0) { totalIn = tokIn; totalOut = tokOut }
+                    if (tokCtx > 0) totalCtx = tokCtx
                     if (gotResult) {
                         // agy в stream-json может остаться жить после result и ждать ввод: не ждём его.
                         if (!waitExit(p, 2)) p.destroyForcibly()
@@ -7807,10 +7874,15 @@ class ChatController(
                 ).trim()
                 val totalSec = (System.currentTimeMillis() - runStart) / 1000
                 val totalEl = AntigravityCli.elapsed(totalSec)
-                // Запоминаем вход последнего шага: если он огромный, следующий запрос начнёт новую беседу.
-                if (totalIn > 0) agLastInputTokens = totalIn
+                // Запоминаем контекст последнего шага (вход + кэш): если он огромный, следующий запрос начнёт новую беседу.
+                if (totalCtx > 0) {
+                    agLastInputTokens = totalCtx
+                    agContextTokens = totalCtx
+                }
                 runStats = "Antigravity · $totalEl" + (if (totalSteps > 0) " · шагов $totalSteps" else "") +
-                    (if (totalIn + totalOut > 0) " · вход $totalIn · выход $totalOut" else "")
+                    (if (totalCtx > 0) " · контекст " + AntigravityCli.tokens(totalCtx) + " ток." +
+                        (if (totalOut > 0) " · выход $totalOut" else "")
+                    else if (totalIn + totalOut > 0) " · вход $totalIn · выход $totalOut" else "")
                 AppLog.log("AGY", "итог: ${totalEl}, код=$code, шагов=$totalSteps, ответ=${body.length} симв." + (if (evError != null) ", ошибка=${evError.take(150)}" else ""))
                 // Id запоминаем в этом чате: следующий запрос продолжится именно эту беседу.
                 val gotId = convId
@@ -7826,6 +7898,7 @@ class ChatController(
                 if (lostConv) {
                     agConversationId = null
                     agLastInputTokens = 0
+                    agContextTokens = 0
                     persist()
                 }
                 // Заглушку «⏳ думает…» и строку статуса при ошибке убираем; частичный текст ответа оставляем.
