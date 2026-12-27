@@ -96,6 +96,7 @@ import com.pocketcode.Updater
 import com.pocketcode.agent.ApprovalRules
 import com.pocketcode.agent.Compactor
 import com.pocketcode.linux.LinuxEnv
+import com.pocketcode.linux.LinuxPkgs
 import com.pocketcode.linux.LinuxShell
 import com.pocketcode.linux.SwitchableShell
 import com.pocketcode.python.PythonRunner
@@ -4907,6 +4908,32 @@ class ChatController(
         }
     }
 
+    /** ffmpeg в Linux: нужен Antigravity, чтобы смотреть кадры видео. Ставится один раз. */
+    private suspend fun ensureAgFfmpeg(): Boolean {
+        val check = try {
+            withContext(Dispatchers.IO) { runFull(proxyEnv() + "command -v ffmpeg >/dev/null 2>&1 && echo PC_FFMPEG_OK", 30) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            ""
+        }
+        if (check.contains("PC_FFMPEG_OK")) return true
+        AppLog.log("AGY", "ffmpeg не найден — ставлю в Linux (${linuxEnv.flavor})")
+        val install = LinuxPkgs.install(linuxEnv.flavor, "ffmpeg")
+        val script = proxyEnv() + "(" + install + ") >/tmp/pc-ffmpeg.log 2>&1; " +
+            "if command -v ffmpeg >/dev/null 2>&1; then echo PC_FFMPEG_OK; else echo PC_FFMPEG_FAIL; tail -n 5 /tmp/pc-ffmpeg.log; fi"
+        val out = try {
+            withContext(Dispatchers.IO) { runFull(script, 900) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            ""
+        }
+        val ok = out.contains("PC_FFMPEG_OK")
+        AppLog.log("AGY", if (ok) "ffmpeg установлен" else "ffmpeg не установлен: " + out.trim().takeLast(300))
+        return ok
+    }
+
     /** Подгружает лимиты Antigravity, если их ещё нет или данные устарели. */
     fun ensureAgUsage(maxAgeMs: Long = 5 * 60_000L) {
         if (!antigravityMode || agUsageBusy) return
@@ -7419,6 +7446,7 @@ class ChatController(
         val photoNote = PhotoAttach.agyNote(photoNames)
         val fullPrompt = prompt.ifBlank { if (photoNames.isNotEmpty()) "Посмотри приложенное фото и опиши, что на нём." else prompt } +
             (if (photoNote.isNotEmpty()) "\n\n" + photoNote else "")
+        val videoTask = AntigravityCli.isVideoTask(prompt)
         beginStats()
         items += UiItem.User(prompt, images.size, System.currentTimeMillis())
         val reply = UiItem.Assistant(agWait, System.currentTimeMillis())
@@ -7430,7 +7458,6 @@ class ChatController(
         startService()
         Notifier.clearAlert(app, tabNo)
         val at = items.indexOfFirst { it === reply }
-        val q = "'" + fullPrompt.replace("'", "'\\''") + "'"
         // Флаги ставим до -p: сам agy просит не держать --output-format после промпта.
         // Продолжаем по id беседы: --continue взял бы последнюю беседу на машине, и два чата
         // на телефоне смешали бы контекст. stream-json даёт прогресс и id в каждом событии.
@@ -7446,10 +7473,6 @@ class ChatController(
         val useGemini = agGemini && agGeminiKey.isNotBlank()
         val geminiFlag = if (useGemini) "--settings '{\"modelProvider\":\"gemini\"}' " else ""
         val geminiEnv = if (useGemini) "export GEMINI_API_KEY='" + agGeminiKey.replace("'", "") + "'; " else ""
-        // Инструменты agy в headless-режиме по умолчанию отклоняются, и агент может ходить по кругу.
-        // Поэтому включаем авто-разрешение и предел времени; старый agy без этих флагов — повтор без них.
-        fun agCommand(flags: String): String =
-            geminiEnv + proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + model + resume + "-p " + q
         AppLog.log("AGY", "запрос: модель=${agModel ?: "по умолчанию"}, глубина=${agEffort.ifEmpty { "авто" }}, агент=${agAgent.ifEmpty { "основной" }}, провайдер=${if (useGemini) "gemini" else "antigravity"}, беседа=${agConversationId ?: "новая"}")
         val myRun = ++runId
         job = scope.launch {
@@ -7477,6 +7500,21 @@ class ChatController(
                     withContext(Dispatchers.IO) { runCatching { runFull(AndroidSdkInstall.limitsCommand(), 30) } }
                     gradleLimitsTuned = true
                 }
+                // Для задач с видео ставим ffmpeg (один раз), иначе agy не может смотреть кадры .mp4.
+                var videoOk = false
+                if (videoTask) {
+                    withContext(Dispatchers.Main) {
+                        if (at >= 0 && at < items.size && items[at] is UiItem.Assistant)
+                            items[at] = UiItem.Assistant("⏳ Antigravity: проверяю ffmpeg для видео…", System.currentTimeMillis())
+                    }
+                    videoOk = ensureAgFfmpeg()
+                }
+                val runPrompt = if (videoOk) fullPrompt + "\n\n" + AntigravityCli.VIDEO_HINT else fullPrompt
+                val q = "'" + runPrompt.replace("'", "'\\''") + "'"
+                // Инструменты agy в headless-режиме по умолчанию отклоняются, и агент может ходить по кругу.
+                // Поэтому включаем авто-разрешение и предел времени; старый agy без этих флагов — повтор без них.
+                fun agCommand(flags: String): String =
+                    geminiEnv + proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + model + resume + "-p " + q
                 val agHome = File(linuxEnv.rootfs, "root")
                 var buildLine = ""
                 var buildPct = 0

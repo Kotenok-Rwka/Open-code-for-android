@@ -349,6 +349,19 @@ fi
         val toolsCount: Int = 0,
     )
 
+    /** Запрос про видео: расширение видеофайла или слова «видео», «ролик», «кадр», ffmpeg. */
+    private val VIDEO_TASK = Regex("""\.(?:mp4|mov|mkv|webm|m4v|3gp|avi)\b|видео|видеоролик|ролик|клип|кадр|ffmpeg|video""", RegexOption.IGNORE_CASE)
+
+    fun isVideoTask(text: String): Boolean = VIDEO_TASK.containsMatchIn(text.lowercase())
+
+    /** Подсказка для agy: как посмотреть видео через заранее установленный ffmpeg. */
+    val VIDEO_HINT = """
+        [В этой среде есть ffmpeg. Видео нельзя прочитать как текст через read_file: это двоичный файл. Чтобы увидеть содержимое видео, извлеки кадры через ffmpeg и открой их инструментом чтения:
+        mkdir -p /work/.pocketcode/frames
+        ffmpeg -y -nostdin -loglevel error -i "/work/путь/к/видео.mp4" -vf "fps=1/5,scale=720:-2" /work/.pocketcode/frames/frame_%03d.jpg
+        Затем прочитай нужные JPG-кадры через read_file. Для длинного ролика сначала узнай длительность (ffmpeg -i ...) и выбери 6–12 кадров равномерно по всему видео. Если нужно понять речь или звук, извлеки аудио или используй другие доступные инструменты.]
+    """.trimIndent()
+
     /** Текст ответа из потока: финальный response, иначе уже накопленный текст шагов. */
     fun pickAnswer(answer: String?, shown: String, plain: String, ok: Boolean): String {
         val a = answer.orEmpty().trim()

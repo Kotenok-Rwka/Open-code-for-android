@@ -1719,7 +1719,9 @@ private fun ItemView(
                 else SelectionContainer { MarkdownText(item.text, modifier = Modifier.fillMaxWidth()) }
                 if (projectRoot != null) {
                     InlineChatImages(item.text, projectRoot, modifier = Modifier.fillMaxWidth())
-                    InlineChatVideos(item.text, projectRoot, modifier = Modifier.fillMaxWidth())
+                    // Карточку видео показываем только в готовом ответе, а не в живом прогрессе agy:
+                    // иначе она появляется посреди шагов и ошибок, как только агент упомянет файл .mp4.
+                    if (!live) InlineChatVideos(item.text, projectRoot, modifier = Modifier.fillMaxWidth())
                 }
                 // Метаданные вынесены за пределы пузыря сообщения: поверх текста они его перекрывали.
                 // Кнопка появляется только по нажатию на время — в обычном режиме ничего не накладывается.

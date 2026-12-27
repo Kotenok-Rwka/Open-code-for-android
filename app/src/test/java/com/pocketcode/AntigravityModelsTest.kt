@@ -416,6 +416,18 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun detectsVideoTasksAndExplainsFfmpegFrames() {
+        assertTrue(AntigravityCli.isVideoTask("Посмотри SVID_20261227_170343_1.mp4 и скажи, что там"))
+        assertTrue(AntigravityCli.isVideoTask("Прочитай видео из папки скрины"))
+        assertTrue(AntigravityCli.isVideoTask("Извлеки кадры из ролика"))
+        assertTrue(AntigravityCli.isVideoTask("Use ffmpeg to inspect video"))
+        assertFalse(AntigravityCli.isVideoTask("Почини сборку APK"))
+        assertTrue(AntigravityCli.VIDEO_HINT.contains("ffmpeg"))
+        assertTrue(AntigravityCli.VIDEO_HINT.contains("read_file"))
+        assertTrue(AntigravityCli.VIDEO_HINT.contains("fps=1/5"))
+    }
+
+    @Test
     fun idleChoicesAndWarningSplit() {
         assertEquals(listOf(30, 60, 120, 480, 0), AntigravityCli.IDLE_CHOICES)
         assertEquals("30 мин", AntigravityCli.idleLabel(30))
