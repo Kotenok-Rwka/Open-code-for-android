@@ -227,7 +227,7 @@ echo "старый agy возвращён после прерванного об
             s.contains("unrecognized flag") || s.contains("invalid flag") || s.contains("no such flag") ||
             s.contains("flag needs an argument")
         if (!flagErr) return false
-        return listOf("print-timeout", "dangerously-skip-permissions", "effort", "agent", "settings", "sandbox")
+        return listOf("print-timeout", "dangerously-skip-permissions", "effort", "agent", "settings", "sandbox", "mode")
             .any { s.contains(it) }
     }
 
@@ -263,7 +263,7 @@ echo "старый agy возвращён после прерванного об
         val s = raw.lowercase()
         if (s.contains("dangerously-skip-permissions")) return ""
         if (s.contains("print-timeout")) return dropFlag(current, "print-timeout")
-        for (f in listOf("effort", "agent", "settings", "sandbox")) if (s.contains(f)) return dropFlag(current, f)
+        for (f in listOf("effort", "agent", "settings", "sandbox", "mode")) if (s.contains(f)) return dropFlag(current, f)
         return current
     }
 
@@ -379,8 +379,67 @@ else
 fi
 """.trimIndent()
 
-    /** Уровни глубины размышлений для --effort. */
-    val EFFORTS = listOf("low", "medium", "high", "xhigh", "max")
+    /**
+     * Режимы работы агента для `--mode`. Пусто — как в настройках agy.
+     * Усилие (effort) отдельно не задаём: в `agy models` это уже часть модели
+     * (gemini-4-neon-low, claude-opus-5-5-high), а на Orchestrator --effort не действует.
+     */
+    val MODES = listOf("accept-edits", "auto", "plan")
+    fun modeLabel(m: String): String = when (m) {
+        "" -> "по умолчанию"
+        "accept-edits" -> "принимать правки"
+        "auto" -> "авто"
+        "plan" -> "только план"
+        else -> m
+    }
+
+    /** Подробность вывода агента (verbosity в settings agy). */
+    val VERBOSITIES = listOf("high", "medium", "low")
+    fun verbosityLabel(v: String): String = when (v) {
+        "" -> "по умолчанию"
+        "high" -> "подробно"
+        "medium" -> "средне"
+        "low" -> "кратко"
+        else -> v
+    }
+
+    /** Модель для orchestrator.planner / orchestrator.executor: slug или подпись из agy models. */
+    fun orchestratorModel(v: String): String {
+        val t = v.trim().replace(Regex("\\s+"), " ")
+        if (t.isEmpty() || t.length > 80) return ""
+        return if (t.all { c -> c.isLetterOrDigit() || c in "-_./: ()" }) t else ""
+    }
+
+    /**
+     * Сессионные настройки agy одной строкой JSON для `--settings`: модель-провайдер Gemini,
+     * роли оркестратора, размышления, доступ вне проекта, подробность вывода и AI-кредиты.
+     * null — задавать нечего. Null-поля не пишем: остаются значения из settings.json agy.
+     */
+    fun sessionSettings(
+        geminiProvider: Boolean = false,
+        planner: String = "",
+        executor: String = "",
+        showThinking: Boolean = false,
+        allowNonWorkspace: Boolean = false,
+        verbosity: String = "",
+        g1Credits: Boolean = false,
+    ): String? {
+        val o = org.json.JSONObject()
+        if (geminiProvider) o.put("modelProvider", "gemini")
+        val pl = orchestratorModel(planner)
+        val ex = orchestratorModel(executor)
+        if (pl.isNotEmpty() || ex.isNotEmpty()) {
+            val orch = org.json.JSONObject()
+            if (pl.isNotEmpty()) orch.put("planner", pl)
+            if (ex.isNotEmpty()) orch.put("executor", ex)
+            o.put("orchestrator", orch)
+        }
+        if (showThinking) o.put("showThinking", true)
+        if (allowNonWorkspace) o.put("allowNonWorkspaceAccess", true)
+        if (verbosity in VERBOSITIES) o.put("verbosity", verbosity)
+        if (g1Credits) o.put("useG1Credits", true)
+        return if (o.length() == 0) null else o.toString()
+    }
 
     /**
      * Одно событие потока `agy --output-format stream-json`.

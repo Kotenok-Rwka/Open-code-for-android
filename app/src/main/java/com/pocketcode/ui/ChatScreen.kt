@@ -838,17 +838,23 @@ fun ChatScreen(
                     text = {
                         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (vm.agLatest.isNotBlank()) Text("Доступно обновление agy: ${vm.agLatest}. Терминал → «Обновить Antigravity».", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                            Text("Глубина размышлений (--effort)", style = MaterialTheme.typography.titleSmall)
+                            Text("Режим работы агента (--mode)", style = MaterialTheme.typography.titleSmall)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                (listOf("" to "авто") + AntigravityCli.EFFORTS.map { it to it }).forEach { (v, label) ->
+                                (listOf("") + AntigravityCli.MODES).forEach { v ->
+                                    val label = AntigravityCli.modeLabel(v)
                                     androidx.compose.material3.AssistChip(
                                         border = null, colors = chipColors(),
-                                        onClick = { vm.setAgEffortValue(v) },
-                                        label = { Text(if (vm.agEffort == v) "✓ $label" else label) },
+                                        onClick = { vm.setAgModeValue(v) },
+                                        label = { Text(if (vm.agMode == v) "✓ $label" else label) },
                                     )
                                 }
                             }
-                            Text("Меньше глубина — быстрее ответ, больше — лучше рассуждения. Зависит от модели.", style = MaterialTheme.typography.labelSmall)
+                            Text("Усилие (глубина размышлений) уже в названии модели: gemini-4-neon-low, -high, -xhigh. Отдельный выбор не нужен, а на Orchestrator --effort не действует.", style = MaterialTheme.typography.labelSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Песочница терминала (--sandbox)", modifier = Modifier.weight(1f))
+                                Switch(checked = vm.agSandbox, onCheckedChange = { vm.setAgSandboxValue(it) })
+                            }
+                            Text("Команды агента идут в песочницу ОС (если она доступна в Linux). Без песочницы агент работает как обычно.", style = MaterialTheme.typography.labelSmall)
                             Text("Остановка при молчании agy", style = MaterialTheme.typography.titleSmall)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 AntigravityCli.IDLE_CHOICES.forEach { m ->
@@ -878,6 +884,31 @@ fun ChatScreen(
                             }
                             if (vm.agAgentsBusy) Text("Загружаю агентов…", style = MaterialTheme.typography.labelSmall)
                             else if (vm.agAgentsNote.isNotBlank()) Text(vm.agAgentsNote, style = MaterialTheme.typography.labelSmall)
+                            Text("Доп. настройки agy (--settings на этот запрос)", style = MaterialTheme.typography.titleSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Показывать размышления модели (showThinking)", modifier = Modifier.weight(1f))
+                                Switch(checked = vm.agShowThinking, onCheckedChange = { vm.setAgShowThinkingValue(it) })
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Доступ к файлам вне проекта (allowNonWorkspaceAccess)", modifier = Modifier.weight(1f))
+                                Switch(checked = vm.agNonWorkspace, onCheckedChange = { vm.setAgNonWorkspaceValue(it) })
+                            }
+                            Text("Подробность вывода (verbosity)", style = MaterialTheme.typography.labelSmall)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (listOf("") + AntigravityCli.VERBOSITIES).forEach { v ->
+                                    val label = AntigravityCli.verbosityLabel(v)
+                                    androidx.compose.material3.AssistChip(
+                                        border = null, colors = chipColors(),
+                                        onClick = { vm.setAgVerbosityValue(v) },
+                                        label = { Text(if (vm.agVerbosity == v) "✓ $label" else label) },
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Тратить AI-кредиты после лимита (useG1Credits)", modifier = Modifier.weight(1f))
+                                Switch(checked = vm.agG1Credits, onCheckedChange = { vm.setAgG1CreditsValue(it) })
+                            }
+                            Text("Модели оркестратора (планировщик и исполнитель) — в окне выбора модели Antigravity.", style = MaterialTheme.typography.labelSmall)
                             Text("Ключ Gemini API — идти в Gemini напрямую (VPN не нужен)", style = MaterialTheme.typography.titleSmall)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Использовать Gemini API", modifier = Modifier.weight(1f))
@@ -1495,6 +1526,23 @@ fun ChatScreen(
                             }
                         }
                     }
+                    Text("Оркестратор (модели Orchestrator: Neon / Carbon)", style = MaterialTheme.typography.titleSmall)
+                    Text("Дорогая модель строит план, дешёвая исполняет. Усилие в названии роли не задаётся — выбирай её отдельным полем.", style = MaterialTheme.typography.labelSmall)
+                    OutlinedTextField(
+                        value = vm.agOrchPlanner,
+                        onValueChange = { vm.setAgOrchPlannerValue(it) },
+                        singleLine = true,
+                        label = { Text("Планировщик (orchestrator.planner)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = vm.agOrchExecutor,
+                        onValueChange = { vm.setAgOrchExecutorValue(it) },
+                        singleLine = true,
+                        label = { Text("Исполнитель (orchestrator.executor)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Slug или название модели из списка выше (например gemini-4-neon-high). Пусто — роль по умолчанию из agy.", style = MaterialTheme.typography.labelSmall)
                     Text(AntigravityCli.REGION_NOTE, style = MaterialTheme.typography.labelSmall)
                     TextButton(onClick = { vm.agLogout(); dlg = "" }) { Text("Выйти из аккаунта Antigravity") }
                 }

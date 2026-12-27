@@ -390,6 +390,39 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun buildsSessionSettingsForOrchestratorAndExtras() {
+        // Без настроек строка не нужна: agy возьмёт свои settings.json.
+        assertEquals(null, AntigravityCli.sessionSettings())
+        val empty = AntigravityCli.sessionSettings(geminiProvider = true)
+        assertTrue(empty != null && empty.contains("\"modelProvider\":\"gemini\"") && !empty.contains("orchestrator"))
+        val json = AntigravityCli.sessionSettings(
+            geminiProvider = true,
+            planner = "gemini-4-neon-high",
+            executor = "Orchestrator (Neon)",
+            showThinking = true,
+            allowNonWorkspace = true,
+            verbosity = "high",
+            g1Credits = true,
+        )!!
+        val o = org.json.JSONObject(json)
+        assertEquals("gemini", o.optString("modelProvider"))
+        assertEquals("gemini-4-neon-high", o.optJSONObject("orchestrator")?.optString("planner"))
+        assertEquals("Orchestrator (Neon)", o.optJSONObject("orchestrator")?.optString("executor"))
+        assertEquals(true, o.optBoolean("showThinking"))
+        assertEquals(true, o.optBoolean("allowNonWorkspaceAccess"))
+        assertEquals("high", o.optString("verbosity"))
+        assertEquals(true, o.optBoolean("useG1Credits"))
+        // Неизвестная подробность и опасные символы в модели не попадают в --settings.
+        assertEquals(null, AntigravityCli.sessionSettings(planner = "x'; rm -rf /", verbosity = "max"))
+        // Старый agy: --mode тоже убирается по ошибке о неизвестном флаге.
+        val flags = AntigravityCli.RUN_FLAGS + "--mode plan --sandbox --agent reviewer "
+        val noMode = AntigravityCli.nextRunFlags(flags, "unknown flag: --mode")
+        assertTrue(!noMode.contains("--mode") && noMode.contains("--sandbox") && noMode.contains("--agent reviewer"))
+        assertEquals("только план", AntigravityCli.modeLabel("plan"))
+        assertEquals("кратко", AntigravityCli.verbosityLabel("low"))
+    }
+
+    @Test
     fun unlockerNoteNamesSourceAndLimits() {
         assertTrue(AgUnlocker.NOTE.contains("github.com/confeden/Antigravity"))
         assertTrue(AgUnlocker.LINK.startsWith("https://github.com/confeden/Antigravity"))

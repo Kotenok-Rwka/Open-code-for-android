@@ -4803,13 +4803,65 @@ class ChatController(
         persist()
     }
 
-    /** Глубина размышлений Antigravity: флаг `--effort` (low…max). Пусто — как решит agy. */
-    var agEffort by mutableStateOf(settingsStore.rawGet("agEffort").orEmpty())
+    // Отдельного выбора усилия (--effort) нет: в `agy models` усилие уже в slug модели
+    // (gemini-4-neon-low / -high / -xhigh), а на Orchestrator --effort не действует.
+
+    /** Режим работы агента Antigravity: флаг `--mode` (accept-edits, auto, plan). Пусто — из настроек agy. */
+    var agMode by mutableStateOf(settingsStore.rawGet("agMode").orEmpty().takeIf { it in AntigravityCli.MODES } ?: "")
         private set
-    fun setAgEffortValue(v: String) {
+    fun setAgModeValue(v: String) {
         val t = v.trim().lowercase()
-        agEffort = if (t in AntigravityCli.EFFORTS) t else ""
-        settingsStore.rawPut("agEffort", agEffort)
+        agMode = if (t in AntigravityCli.MODES) t else ""
+        settingsStore.rawPut("agMode", agMode)
+    }
+
+    /** Песочница терминала Antigravity: флаг `--sandbox`. */
+    var agSandbox by mutableStateOf(settingsStore.rawGet("agSandbox") == "1")
+        private set
+    fun setAgSandboxValue(v: Boolean) {
+        agSandbox = v
+        settingsStore.rawPut("agSandbox", if (v) "1" else "0")
+    }
+
+    /** Модели оркестратора (`orchestrator.planner` / `executor` в settings agy через --settings). */
+    var agOrchPlanner by mutableStateOf(settingsStore.rawGet("agOrchPlanner").orEmpty())
+        private set
+    var agOrchExecutor by mutableStateOf(settingsStore.rawGet("agOrchExecutor").orEmpty())
+        private set
+    fun setAgOrchPlannerValue(v: String) {
+        agOrchPlanner = v.trim()
+        settingsStore.rawPut("agOrchPlanner", agOrchPlanner)
+    }
+    fun setAgOrchExecutorValue(v: String) {
+        agOrchExecutor = v.trim()
+        settingsStore.rawPut("agOrchExecutor", agOrchExecutor)
+    }
+
+    /** Доп. сессионные настройки agy через `--settings`: размышления, доступ вне проекта, подробность, AI-кредиты. */
+    var agShowThinking by mutableStateOf(settingsStore.rawGet("agShowThinking") == "1")
+        private set
+    fun setAgShowThinkingValue(v: Boolean) {
+        agShowThinking = v
+        settingsStore.rawPut("agShowThinking", if (v) "1" else "0")
+    }
+    var agNonWorkspace by mutableStateOf(settingsStore.rawGet("agNonWorkspace") == "1")
+        private set
+    fun setAgNonWorkspaceValue(v: Boolean) {
+        agNonWorkspace = v
+        settingsStore.rawPut("agNonWorkspace", if (v) "1" else "0")
+    }
+    var agVerbosity by mutableStateOf(settingsStore.rawGet("agVerbosity").orEmpty().takeIf { it in AntigravityCli.VERBOSITIES } ?: "")
+        private set
+    fun setAgVerbosityValue(v: String) {
+        val t = v.trim().lowercase()
+        agVerbosity = if (t in AntigravityCli.VERBOSITIES) t else ""
+        settingsStore.rawPut("agVerbosity", agVerbosity)
+    }
+    var agG1Credits by mutableStateOf(settingsStore.rawGet("agG1Credits") == "1")
+        private set
+    fun setAgG1CreditsValue(v: Boolean) {
+        agG1Credits = v
+        settingsStore.rawPut("agG1Credits", if (v) "1" else "0")
     }
 
     /** Сколько минут молчания agy ждать (0 — без предела; тогда остановит только «Стоп»). */
@@ -7521,14 +7573,25 @@ class ChatController(
         // Модель из списка `agy models`; без выбора agy берёт модель по умолчанию.
         val model = agModel?.filter { it.isLetterOrDigit() || it in "-_./:" }?.takeIf { it.isNotEmpty() }
             ?.let { "--model " + it + " " } ?: ""
-        // Доп. настройки Antigravity: глубина размышлений, свой агент, прямой Gemini API.
-        val effortFlag = agEffort.takeIf { it in AntigravityCli.EFFORTS }?.let { "--effort $it " } ?: ""
+        // Доп. настройки Antigravity: режим, песочница, свой агент, прямой Gemini API,
+        // роли оркестратора и прочие сессионные ключи settings agy через --settings.
+        val modeFlag = agMode.takeIf { it in AntigravityCli.MODES }?.let { "--mode $it " } ?: ""
+        val sandboxFlag = if (agSandbox) "--sandbox " else ""
         val agentFlag = agAgent.trim().takeIf { it.isNotEmpty() && it.all { c -> c.isLetterOrDigit() || c in "-_." } }
             ?.let { "--agent $it " } ?: ""
         val useGemini = agGemini && agGeminiKey.isNotBlank()
-        val geminiFlag = if (useGemini) "--settings '{\"modelProvider\":\"gemini\"}' " else ""
+        val sessionJson = AntigravityCli.sessionSettings(
+            geminiProvider = useGemini,
+            planner = agOrchPlanner,
+            executor = agOrchExecutor,
+            showThinking = agShowThinking,
+            allowNonWorkspace = agNonWorkspace,
+            verbosity = agVerbosity,
+            g1Credits = agG1Credits,
+        )
+        val settingsFlag = sessionJson?.let { "--settings '" + it.replace("'", "'\\''") + "' " } ?: ""
         val geminiEnv = if (useGemini) "export GEMINI_API_KEY='" + agGeminiKey.replace("'", "") + "'; " else ""
-        AppLog.log("AGY", "запрос: модель=${agModel ?: "по умолчанию"}, глубина=${agEffort.ifEmpty { "авто" }}, агент=${agAgent.ifEmpty { "основной" }}, провайдер=${if (useGemini) "gemini" else "antigravity"}, беседа=${agConversationId ?: "новая"}")
+        AppLog.log("AGY", "запрос: модель=${agModel ?: "по умолчанию"}, режим=${agMode.ifEmpty { "по умолчанию" }}, песочница=$agSandbox, агент=${agAgent.ifEmpty { "основной" }}, оркестратор=${agOrchPlanner.ifEmpty { "-" }}/${agOrchExecutor.ifEmpty { "-" }}, провайдер=${if (useGemini) "gemini" else "antigravity"}, беседа=${agConversationId ?: "новая"}")
         val myRun = ++runId
         job = scope.launch {
             var proc: Process? = null
@@ -7587,7 +7650,7 @@ class ChatController(
                 var denied: List<String> = emptyList()
                 var code = -1
                 var timeoutMsg: String? = null
-                var flags = AntigravityCli.RUN_FLAGS + effortFlag + agentFlag + geminiFlag
+                var flags = AntigravityCli.RUN_FLAGS + modeFlag + sandboxFlag + agentFlag + settingsFlag
                 var attempt = 0
                 while (true) {
                     raw.setLength(0); shown.setLength(0); plain = StringBuilder()
