@@ -202,6 +202,46 @@ object OpenCode2 {
         return " --agent '$a'"
     }
 
+    /** Имена агентов оркестратора, которые приложение пишет в opencode.json. */
+    val ORCH_AGENTS = listOf("planner", "executor")
+
+    /** Модель агента оркестратора: «провайдер/модель» с необязательным «#вариант». null — пусто или недопустимые символы. */
+    fun orchModel(v: String): String? {
+        val m = v.trim()
+        if (m.isEmpty() || m.length > 120 || !m.contains('/')) return null
+        if (!Regex("[A-Za-z0-9._/:@#-]+").matches(m)) return null
+        return m
+    }
+
+    /**
+     * Агенты оркестратора для opencode.json: planner (читает и планирует, файлы не меняет) и executor
+     * (выполняет план и меняет файлы). Модели берутся из полей «планировщик» и «исполнитель»;
+     * пустое поле — агент не добавляется. null — оба поля пустые или недопустимые.
+     */
+    fun orchestratorAgents(planner: String, executor: String): JsonObject? {
+        val out = LinkedHashMap<String, JsonElement>()
+        orchModel(planner)?.let { m ->
+            out["planner"] = buildJsonObject {
+                put("description", "Планировщик PocketCode: изучает проект и строит план, файлы не меняет")
+                put("mode", "all")
+                put("model", m)
+                put("system", "Ты планировщик. Изучи проект и составь пошаговый план решения задачи. Не меняй файлы.")
+                put("permissions", buildJsonArray {
+                    add(buildJsonObject { put("action", "edit"); put("resource", "*"); put("effect", "deny") })
+                })
+            }
+        }
+        orchModel(executor)?.let { m ->
+            out["executor"] = buildJsonObject {
+                put("description", "Исполнитель PocketCode: выполняет план и меняет файлы проекта")
+                put("mode", "all")
+                put("model", m)
+                put("system", "Ты исполнитель. Выполни задачу и план, меняй файлы проекта и проверяй результат.")
+            }
+        }
+        return if (out.isEmpty()) null else JsonObject(out)
+    }
+
     /** Свои команды из доп. JSON (поле commands), чтобы PocketCode мог их так же разворачивать. */
     fun extraCommands(extraJson: String): List<Cmd> {
         val o = runCatching { Json.parseToJsonElement(extraJson.trim()) as? JsonObject }.getOrNull() ?: return emptyList()
@@ -260,6 +300,7 @@ object OpenCode2 {
         allowAll: Boolean, granted: List<String>, custom: JsonObject? = null, websearch: String = SEARCH_PROVIDER,
         mcp: List<Mcp> = emptyList(), plugins: List<String> = emptyList(),
         commands: List<Cmd> = emptyList(), extraJson: String = "",
+        orchPlanner: String = "", orchExecutor: String = "",
     ): String {
         fun rule(action: String, resource: String, effect: String) = buildJsonObject {
             put("action", action)
@@ -309,6 +350,12 @@ object OpenCode2 {
             val m = LinkedHashMap<String, JsonElement>(old)
             for (c in commands) m[c.name] = buildJsonObject { put("description", c.description); put("template", c.template) }
             base["commands"] = JsonObject(m)
+        }
+        // Агенты оркестратора planner и executor: добавляются к agents из доп. JSON и заменяют одноимённых
+        val orch = orchestratorAgents(orchPlanner, orchExecutor)
+        if (orch != null) {
+            val oldAgents = base["agents"] as? JsonObject ?: JsonObject(emptyMap())
+            base["agents"] = JsonObject(oldAgents + orch)
         }
         return JsonObject(base).toString()
     }

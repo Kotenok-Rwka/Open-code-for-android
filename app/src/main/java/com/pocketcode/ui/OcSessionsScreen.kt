@@ -316,14 +316,36 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
             }
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Оркестратор (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Дорогая модель строит план, дешёвая выполняет. Эти модели записываются в opencode.json как агенты planner и executor: planner только читает и планирует, executor меняет файлы. Чтобы запрос шёл через них, выбери агента planner или executor (ниже или в поле «Свой агент»): тогда модель берётся из этих полей, а не из основной модели чата. Формат: провайдер/модель (например, opencode/nemotron-3.5-lightning-free). Пустое поле — агент не добавляется. Свои агенты с теми же именами в «Доп. настройки JSON» заменяются.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "Сейчас выбрано: планировщик — ${vm.ocOrchPlanner.ifBlank { "не выбран" }}, исполнитель — ${vm.ocOrchExecutor.ifBlank { "не выбран" }}",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = vm.ocOrchPlanner, onValueChange = { vm.setOcOrchPlannerValue(it) }, singleLine = true,
+                        label = { Text("Планировщик (агент planner)") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = vm.ocOrchExecutor, onValueChange = { vm.setOcOrchExecutorValue(it) }, singleLine = true,
+                        label = { Text("Исполнитель (агент executor)") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Модели попадут в конфиг OpenCode при следующем запросе.", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Агент и вариант модели (OpenCode 2)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Агент решает, что модели можно делать: build правит код и запускает команды, plan только читает и планирует. Свой агент добавь в «Доп. настройки JSON» (agents) и впиши его имя сюда. Вариант модели добавляется к ней как провайдер/модель#вариант (например, deep). OpenCode 2 принимает только варианты из каталога модели; если вариант неизвестен, он вернёт ошибку «Variant unavailable». Свои варианты задаются в «Доп. настройки JSON» в variants у модели. Выбор действует на следующие запросы в чате.",
+                        "Агент решает, что модели можно делать: build правит код и запускает команды, plan только читает и планирует, planner и executor берут модель из оркестратора выше. Свой агент добавь в «Доп. настройки JSON» (agents) и впиши его имя сюда. Вариант модели добавляется к ней как провайдер/модель#вариант (например, deep) и не действует для агентов planner и executor. OpenCode 2 принимает только варианты из каталога модели; если вариант неизвестен, он вернёт ошибку «Variant unavailable». Свои варианты задаются в «Доп. настройки JSON» в variants у модели. Выбор действует на следующие запросы в чате.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text("Агент:", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("" to "По умолчанию", "build" to "build", "plan" to "plan").forEach { (v, l) ->
+                        listOf("" to "По умолчанию", "build" to "build", "plan" to "plan", "planner" to "planner", "executor" to "executor").forEach { (v, l) ->
                             androidx.compose.material3.FilterChip(selected = vm.ocAgent == v, onClick = { vm.setOcAgentValue(v); ag = v }, label = { Text(l) })
                         }
                     }

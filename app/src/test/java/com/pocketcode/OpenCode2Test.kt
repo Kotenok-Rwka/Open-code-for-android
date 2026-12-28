@@ -179,6 +179,31 @@ class OpenCode2Test {
     }
 
     @Test
+    fun orchestratorAgentsGoToConfig() {
+        val extra = "{\"agents\":{\"reviewer\":{\"description\":\"x\"},\"planner\":{\"description\":\"old\"}}}"
+        val cfg = OpenCode2.config(true, emptyList(), null, "tinyfish", emptyList(), emptyList(), emptyList(), extra, "opencode/model-a", "openai/gpt-5#high")
+        val o = Json.parseToJsonElement(cfg) as kotlinx.serialization.json.JsonObject
+        val agents = o["agents"] as kotlinx.serialization.json.JsonObject
+        assertNotNull(agents["reviewer"])
+        val planner = agents["planner"] as kotlinx.serialization.json.JsonObject
+        assertEquals("opencode/model-a", (planner["model"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("all", (planner["mode"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertTrue(planner.containsKey("permissions"))
+        val exec = agents["executor"] as kotlinx.serialization.json.JsonObject
+        assertEquals("openai/gpt-5#high", (exec["model"] as kotlinx.serialization.json.JsonPrimitive).content)
+        // неверные модели отбрасываются; без моделей агентов в конфиге нет
+        val bad = Json.parseToJsonElement(OpenCode2.config(true, emptyList(), null, "tinyfish", emptyList(), emptyList(), emptyList(), "", "bad; rm -rf /", "  ")) as kotlinx.serialization.json.JsonObject
+        assertNull(bad["agents"])
+        val one = Json.parseToJsonElement(OpenCode2.config(true, emptyList(), null, "tinyfish", emptyList(), emptyList(), emptyList(), "", "", "openrouter/a/b")) as kotlinx.serialization.json.JsonObject
+        val ag1 = one["agents"] as kotlinx.serialization.json.JsonObject
+        assertNull(ag1["planner"])
+        assertNotNull(ag1["executor"])
+        assertEquals(listOf("planner", "executor"), OpenCode2.ORCH_AGENTS)
+        assertEquals("opencode/m#high", OpenCode2.orchModel(" opencode/m#high "))
+        assertNull(OpenCode2.orchModel("no-slash"))
+    }
+
+    @Test
     fun agentVariantAndMcpHelpers() {
         assertEquals("openai/gpt#high", OpenCode2.modelWithVariant("openai/gpt", "high"))
         assertEquals("openai/gpt#low", OpenCode2.modelWithVariant("openai/gpt#low", "high"))

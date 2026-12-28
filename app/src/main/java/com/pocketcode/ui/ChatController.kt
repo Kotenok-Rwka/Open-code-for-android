@@ -3913,7 +3913,7 @@ class ChatController(
     var backupPassword by mutableStateOf("")
 
     private val backupPrefKeys = listOf(
-        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocTryMaxIdle", "ocTryMaxTotal", "ocRepeatStop", "ocKeepPrompt", "ocLoopStopText", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin", "ocSearch", "ocAgent", "ocVariant", "ocMcp", "ocPlugins", "ocCommands", "ocExtraJson",
+        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocTryMaxIdle", "ocTryMaxTotal", "ocRepeatStop", "ocKeepPrompt", "ocLoopStopText", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin", "ocSearch", "ocAgent", "ocVariant", "ocOrchPlanner", "ocOrchExecutor", "ocMcp", "ocPlugins", "ocCommands", "ocExtraJson",
         "hostMode", "rootDelay", "rpmLimit", "ratePeriod", "learnDone", "savedModels", "fallbackChain", "profileRates", "sf_undo", "ocBudget", "ocListLim", "ocShowLim", "ocFresh", "ocExtMode", "ocModel", "ocCards", "themeMode", "palette", "amoled", "uiStyle", "reduceMotion", "templates", "stars", "ocPins", "ocTitles", "bigInput",
     )
 
@@ -6165,6 +6165,14 @@ class ChatController(
     var ocAgent by mutableStateOf(settingsStore.rawGet("ocAgent").orEmpty())
         private set
     fun setOcAgentValue(v: String) { ocAgent = v.trim().replace(Regex("[^A-Za-z0-9._-]"), ""); settingsStore.rawPut("ocAgent", ocAgent) }
+    /** Модель для планирования: агент planner в opencode.json («провайдер/модель»). */
+    var ocOrchPlanner by mutableStateOf(settingsStore.rawGet("ocOrchPlanner").orEmpty())
+        private set
+    fun setOcOrchPlannerValue(v: String) { ocOrchPlanner = v.trim(); settingsStore.rawPut("ocOrchPlanner", ocOrchPlanner) }
+    /** Модель для выполнения: агент executor в opencode.json («провайдер/модель»). */
+    var ocOrchExecutor by mutableStateOf(settingsStore.rawGet("ocOrchExecutor").orEmpty())
+        private set
+    fun setOcOrchExecutorValue(v: String) { ocOrchExecutor = v.trim(); settingsStore.rawPut("ocOrchExecutor", ocOrchExecutor) }
     /** Вариант модели: добавляется к модели как «провайдер/модель#вариант» (например, high). */
     var ocVariant by mutableStateOf(settingsStore.rawGet("ocVariant").orEmpty())
         private set
@@ -6250,7 +6258,7 @@ class ChatController(
         val dir = File(linuxEnv.rootfs, OpenCode2.CONFIG_DIR.removePrefix("/"))
         dir.mkdirs()
         val f = File(dir, "opencode.json")
-        val cfg = OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject, ocSearch, ocMcpList, ocPlugins, ocCommands, ocExtraJson)
+        val cfg = OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject, ocSearch, ocMcpList, ocPlugins, ocCommands, ocExtraJson, ocOrchPlanner, ocOrchExecutor)
         // Пишем только при изменении: иначе OpenCode каждый раз считает настройки новыми
         if (runCatching { f.readText() }.getOrNull() != cfg) f.writeText(cfg)
         val ins = File(dir, "pocketcode.md")
@@ -7092,7 +7100,15 @@ class ChatController(
         Notifier.clearAlert(app, tabNo)
         val sentPrompt = ocCarry?.let { it + "\n---\n" + promptText }?.also { ocCarry = null } ?: promptText
         val q = "'" + sentPrompt.replace("'", "'\\''") + "'"
-        val modelName = OpenCode2.modelWithVariant(ocModel.trim(), ocVariant)
+        // Агенты оркестратора planner и executor берут модель из opencode.json: флаг -m тогда не ставим,
+        // иначе он перекрыл бы модель агента.
+        val orchAgent = if (oc2 && ocAgent in OpenCode2.ORCH_AGENTS) ocAgent else ""
+        val modelName = if (orchAgent.isEmpty()) OpenCode2.modelWithVariant(ocModel.trim(), ocVariant) else ""
+        val activeModel = when (orchAgent) {
+            "planner" -> ocOrchPlanner.trim()
+            "executor" -> ocOrchExecutor.trim()
+            else -> ocModel.trim()
+        }
         val model = modelName.takeIf { it.isNotEmpty() }?.let { " -m '" + it.replace("'", "") + "'" } ?: ""
         // /tmp разрешён всегда (временные файлы), остальное вне проекта OpenCode по-прежнему отклоняет
         val perm = ocPermEnv()
@@ -7102,10 +7118,11 @@ class ChatController(
             else -> ""
         }
         val cards = ocCards
-        if (!isRetry) { refreshOcProviders(); OpenCode2.freeModelWarning((ocProviders + ocV2Providers).distinct(), ocModel.trim())?.let { items.add(items.lastIndex, UiItem.Notice(it)) } }
+        if (!isRetry) { refreshOcProviders(); OpenCode2.freeModelWarning((ocProviders + ocV2Providers).distinct(), activeModel)?.let { items.add(items.lastIndex, UiItem.Notice(it)) } }
         val replyAt = items.indexOfFirst { it === reply }
         val run = if (oc2) "opencode run --standalone --print-logs --thinking" + OpenCode2.agentArgs(ocAgent) else "opencode run --print-logs --log-level ERROR"
         val cmd = proxyEnv() + oc2Keys() + (if (oc2) "" else perm) + run + (if (cards) " --format json" else "") + resume + model + ocPhotoFlags + " " + q
+        if (oc2) AppLog.log("OC", "запрос: агент=${ocAgent.ifEmpty { "по умолчанию" }}, модель=${if (orchAgent.isNotEmpty()) "из агента $orchAgent (${activeModel.ifEmpty { "по умолчанию" }})" else modelName.ifEmpty { "по умолчанию" }}, планировщик=${ocOrchPlanner.ifEmpty { "-" }}, исполнитель=${ocOrchExecutor.ifEmpty { "-" }}")
         val idx = replyAt
         val myRun = ++runId
         val runStart = System.currentTimeMillis()
