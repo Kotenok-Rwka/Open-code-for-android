@@ -330,7 +330,9 @@ fun ChatScreen(
                 }
             }
             // Плашка лимитов и контекста Antigravity: видна в режиме Antigravity, пока агент не работает.
-            if (vm.antigravityMode && !vm.running && (vm.agUsageBusy || vm.agUsageGroups.isNotEmpty() || vm.agUsageError.isNotBlank() || vm.agContextTokens > 0)) {
+            // При открытой клавиатуре её прячем: иначе вместе с приложенными фото она съедает высоту
+            // и поле ввода сжимается так, что набранный текст не прочитать.
+            if (vm.antigravityMode && !vm.running && !imeOpen && (vm.agUsageBusy || vm.agUsageGroups.isNotEmpty() || vm.agUsageError.isNotBlank() || vm.agContextTokens > 0)) {
                 val low = AntigravityUsage.low(vm.agUsageGroups)
                 androidx.compose.material3.Surface(
                     color = if (low) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -443,7 +445,8 @@ fun ChatScreen(
                     }
                 }
             }
-            Row(
+            // Строку размышлений и статистики тоже скрываем под клавиатурой — место нужно полю ввода.
+            if (!imeOpen) Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -643,16 +646,18 @@ fun ChatScreen(
                                             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                                         }.getOrNull()
                                     }
-                                    Box(Modifier.size(64.dp)) {
+                                    // Под клавиатурой миниатюры меньше, чтобы поле ввода осталось читаемым.
+                                    val thumbSize = if (imeOpen) 44.dp else 64.dp
+                                    Box(Modifier.size(thumbSize)) {
                                         if (thumb != null) {
                                             androidx.compose.foundation.Image(
                                                 bitmap = thumb,
                                                 contentDescription = "Прикреплённое фото ${i + 1}",
                                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
+                                                modifier = Modifier.size(thumbSize).clip(RoundedCornerShape(10.dp)),
                                             )
                                         } else {
-                                            Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+                                            Box(Modifier.size(thumbSize).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
                                         }
                                         Box(
                                             Modifier.align(Alignment.TopEnd).size(22.dp).clip(androidx.compose.foundation.shape.CircleShape)
