@@ -138,4 +138,8 @@ dependencies {
 
     // Шифрованное хранилище для API-ключей
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // Shizuku: shell/root-команды без root, если установлено приложение Shizuku (поддерживает версии 11+)
+    implementation("dev.rikka.shizuku:api:12.2.0")
+    implementation("dev.rikka.shizuku:provider:12.2.0")
 }

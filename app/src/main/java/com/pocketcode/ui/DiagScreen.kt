@@ -184,7 +184,11 @@ fun DiagScreen(vm: ChatController, onBack: () -> Unit) {
             }
             Text("Состояние подключений", style = MaterialTheme.typography.titleMedium)
             diagnosticCard("Инструменты Linux", if (vm.linuxInstalled && vm.linuxEnabled) "Включены" to true else "Выкл. — ставятся в среде Linux" to false, "Открыть настройки терминала") {}
-            diagnosticCard("Shizuku", "Необязательно" to false, "Открыть настройки Shizuku") {}
+            diagnosticCard(
+                "Shizuku",
+                com.pocketcode.phone.shizuku.ShizukuShell.statusLine(ctxDiag) to com.pocketcode.phone.shizuku.ShizukuShell.hasPermission(),
+                "Открыть Shizuku",
+            ) { com.pocketcode.phone.shizuku.ShizukuShell.openShizuku(ctxDiag) }
             diagnosticCard("Рабочие области SSH", if (vm.sshProfiles.isEmpty()) "Нет подключений" to false else "${vm.sshProfiles.size} подключений" to true, "Управление подключениями") {}
             diagnosticCard("Подключённые инструменты", if (vm.mcpServers.none { it.enabled }) "Нет включённых MCP-серверов" to false else "${vm.mcpServers.count { it.enabled }} серверов" to true, "Управление инструментами") {}
             diagnosticCard("Уведомления", "Разрешены в Android" to true, "Настройки уведомлений") {}

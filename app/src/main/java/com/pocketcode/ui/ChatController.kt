@@ -1243,7 +1243,7 @@ class ChatController(
                     if (out.isNotBlank() && !out.startsWith("Ошибка")) ok++
                 }
                 rootMsg = "Готово: $ok из ${cmds.size} команд дали вывод. Файлы: ${dir.name}/ в проекте «$currentProject»." +
-                    (if (ok == 0) " Похоже, root не выдан приложению: открой Magisk → Суперпользователь и разреши PocketCode." else "")
+                    (if (ok == 0) " Похоже, доступ не выдан: разреши PocketCode в Magisk → Суперпользователь или включи доступ в Shizuku (Ещё → Root и доступ к данным)." else "")
             } catch (e: Throwable) {
                 rootMsg = "Не получилось: ${e.message}"
             } finally {

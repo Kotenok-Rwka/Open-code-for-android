@@ -288,8 +288,9 @@ fun ChatScreen(
             // Пока агент работает и пользователь ничего не пишет, убираем разреженные блоки —
             // остаётся максимум места для хода работы и ответа.
             val quietRunning = vm.running && input.isBlank()
-            if (!quietRunning) RateStatusLine()
-            if (vm.contextUsed > 0 && !quietRunning) {
+            // Пока открыта клавиатура, верхние строки не показываем: остаётся место для чата и поля ввода.
+            if (!quietRunning && !imeOpen) RateStatusLine()
+            if (vm.contextUsed > 0 && !quietRunning && !imeOpen) {
                 val limit = vm.effectiveContext.coerceAtLeast(1)
                 val frac = (vm.contextUsed.toFloat() / limit).coerceIn(0f, 1f)
                 fun k(n: Int) = if (n >= 1000) "${n / 1000}к" else "$n"
@@ -310,7 +311,7 @@ fun ChatScreen(
                 }
             }
             // Подсказка про режимы: первые несколько запусков объясняет, где их выбирать.
-            if (vm.showModeHint && !vm.running) {
+            if (vm.showModeHint && !vm.running && !imeOpen) {
                 androidx.compose.material3.Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(12.dp),
@@ -329,10 +330,10 @@ fun ChatScreen(
                     }
                 }
             }
-            // Плашка лимитов и контекста Antigravity: видна всё время в режиме Antigravity, пока агент не работает.
-            // Старые цифры и ошибка не скрывают плашку. При открытой клавиатуре показываем только
-            // одну строку, чтобы вместе с приложенными фото поле ввода не сжималось.
-            if (vm.antigravityMode && !vm.running) {
+            // Плашка лимитов и контекста Antigravity: видна в режиме Antigravity, пока агент не работает.
+            // Старые цифры и ошибка не скрывают плашку. При открытой клавиатуре плашку убираем,
+            // чтобы не отнимать место у чата и поля ввода.
+            if (vm.antigravityMode && !vm.running && !imeOpen) {
                 val low = AntigravityUsage.low(vm.agUsageGroups)
                 val shortWarn = when {
                     vm.agUsageNeedsLogin && vm.agUsageGroups.isNotEmpty() ->
@@ -363,31 +364,25 @@ fun ChatScreen(
                             )
                             if (!vm.agUsageBusy && !imeOpen) Text("подробнее ▾", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (imeOpen) {
-                            val line = AntigravityUsage.summaryLines(vm.agUsageGroups).firstOrNull()
-                                ?: shortWarn.ifBlank { "нажми, чтобы открыть лимиты" }
-                            Text(line, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        } else {
-                            if (vm.agUsageGroups.isNotEmpty()) {
-                                AntigravityUsage.summaryLines(vm.agUsageGroups).forEach { line ->
-                                    Text(
-                                        line,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            if (shortWarn.isNotBlank()) {
-                                Text(shortWarn, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (vm.agContextTokens > 0) {
+                        if (vm.agUsageGroups.isNotEmpty()) {
+                            AntigravityUsage.summaryLines(vm.agUsageGroups).forEach { line ->
                                 Text(
-                                    "Контекст беседы: ${AntigravityCli.tokens(vm.agContextTokens)} токенов",
+                                    line,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        }
+                        if (shortWarn.isNotBlank()) {
+                            Text(shortWarn, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (vm.agContextTokens > 0) {
+                            Text(
+                                "Контекст беседы: ${AntigravityCli.tokens(vm.agContextTokens)} токенов",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -488,7 +483,7 @@ fun ChatScreen(
                 )
                 if (vm.runStats.isNotBlank()) Text(vm.runStats, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
             }
-            if (vm.running || vm.queue.isNotEmpty()) {
+            if ((vm.running || vm.queue.isNotEmpty()) && !imeOpen) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -514,7 +509,7 @@ fun ChatScreen(
                     }
                 }
             }
-            if (showTodos && vm.todos.isNotEmpty() && !quietRunning) {
+            if (showTodos && vm.todos.isNotEmpty() && !quietRunning && !imeOpen) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     vm.todos.forEach { t ->
                         val mark = when {
@@ -566,11 +561,11 @@ fun ChatScreen(
                     }
                 }
             }
-            if (!vm.running && vm.lastRunFailed && vm.items.any { it is UiItem.User }) {
+            if (!vm.running && vm.lastRunFailed && vm.items.any { it is UiItem.User } && !imeOpen) {
                 TextButton(onClick = { vm.retryLast() }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("↻ Повторить последнее сообщение") }
                 TextButton(onClick = { vm.continueAnswer() }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("➜ Продолжить ответ") }
             }
-            if (vm.running) {
+            if (vm.running && !imeOpen) {
                 val thought = vm.liveThought.replace(Regex("\\s+"), " ").trim().takeLast(140)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     ThinkingDots(Modifier.padding(end = 8.dp))
@@ -699,7 +694,7 @@ fun ChatScreen(
             var agSetup by remember { mutableStateOf(false) }
             var agRegion by remember { mutableStateOf(false) }
             var agSettings by remember { mutableStateOf(false) }
-            Row(
+            if (!imeOpen) Row(
                 Modifier.fillMaxWidth().tourAnchor("quick").horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,

@@ -273,7 +273,7 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.material3.Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     bottomBar = {
-                        if (pv == null) com.pocketcode.ui.AppNavigationBar(compact = imeOn) {
+                        if (pv == null && !imeOn) com.pocketcode.ui.AppNavigationBar {
                             listOf(
                                 Triple("Чат", com.pocketcode.ui.AppIcons.Chat, Screen.CHAT),
                                 Triple("Проект", com.pocketcode.ui.AppIcons.Folder, Screen.HUB_PROJECT),

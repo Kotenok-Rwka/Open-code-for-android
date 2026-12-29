@@ -24,7 +24,11 @@ import androidx.compose.material3.Switch
 import com.pocketcode.ui.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
+import com.pocketcode.phone.shizuku.ShizukuShell
+import rikka.shizuku.Shizuku
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,9 +97,65 @@ fun RootScreen(vm: ChatController, onBack: () -> Unit, onToChat: () -> Unit) {
         ) {
             Text(
                 "Агент работает в песочнице Linux и сам не видит Android: ни системных данных, ни root (uid=0 там ненастоящий). " +
-                    "Ниже четыре способа, как дать ему нужные данные: от самого безопасного к самому свободному. Выбирай любой.",
+                    "Ниже несколько способов, как дать ему нужные данные: от самого безопасного к самому свободному. Выбирай любой.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+
+            Option(
+                "Shizuku (без root, любая версия)",
+                "Shizuku — отдельное приложение: запускается через беспроводную отладку или root и даёт команды от имени shell (или root). " +
+                    "PocketCode использует его для root-команды и моста, когда su недоступен. Поддерживаются Shizuku 11+ (API 12.2.0).",
+            ) {
+                val shCtx = androidx.compose.ui.platform.LocalContext.current
+                val shStatus by produceState(initialValue = ShizukuShell.statusLine(shCtx)) {
+                    while (true) {
+                        value = ShizukuShell.statusLine(shCtx)
+                        delay(1500)
+                    }
+                }
+                val shListener = remember {
+                    Shizuku.OnRequestPermissionResultListener { _, _ -> }
+                }
+                DisposableEffect(Unit) {
+                    runCatching { Shizuku.addRequestPermissionResultListener(shListener) }
+                    onDispose { runCatching { Shizuku.removeRequestPermissionResultListener(shListener) } }
+                }
+                Text(shStatus, style = MaterialTheme.typography.bodySmall)
+                if (ShizukuShell.hasPermission()) {
+                    Text(
+                        if (ShizukuShell.isRoot()) "Команды выполнятся от root (uid 0)."
+                        else "Команды выполнятся от shell (uid 2000): без root, но больше, чем у обычного приложения.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (!ShizukuShell.ping()) ShizukuShell.openShizuku(shCtx)
+                            else if (!ShizukuShell.requestPermission()) {
+                                android.widget.Toast.makeText(shCtx, "Shizuku не ответил", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = !ShizukuShell.hasPermission(),
+                    ) { Text(if (ShizukuShell.hasPermission()) "Доступ выдан" else "Разрешить Shizuku") }
+                    OutlinedButton(onClick = { ShizukuShell.openShizuku(shCtx) }) { Text("Открыть Shizuku") }
+                }
+                if (ShizukuShell.hasPermission()) {
+                    var shCheck by remember { mutableStateOf<String?>(null) }
+                    Button(onClick = {
+                        shCheck = "Проверяю…"
+                        Thread {
+                            val out = ShizukuShell.run("id", java.io.File("/"), 15)
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { shCheck = out }
+                        }.apply { isDaemon = true }.start()
+                    }) { Text("Проверить команду") }
+                    shCheck?.let { Text(it.take(600), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall) }
+                }
+                Text(
+                    "Если Shizuku не установлен: поставь его из GitHub или магазина, запусти по беспроводной отладке (как в «Управление телефоном» → «Беспроводная отладка») или через root, потом нажми «Разрешить Shizuku».",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
 
             Option("Подтверждение root-команд", "Под каждой командой пишется, что она делает. Здесь выбираешь, когда кнопка «Выполнить» станет доступной.") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,7 +202,7 @@ fun RootScreen(vm: ChatController, onBack: () -> Unit, onToChat: () -> Unit) {
                     OutlinedButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString("Безопасно ли выполнять на Android от root эту команду? Что она сделает?\n\n$cmd")) }, enabled = cmd.isNotBlank()) { Text("Скопировать для проверки") }
                 }
                 dangerNote(cmd)?.let { Text("⚠ $it", color = MaterialTheme.colorScheme.error) }
-                Button(onClick = { confirmRun = true }, enabled = cmd.isNotBlank() && !vm.rootBusy, modifier = Modifier.fillMaxWidth()) { Text("Выполнить от root") }
+                Button(onClick = { confirmRun = true }, enabled = cmd.isNotBlank() && !vm.rootBusy, modifier = Modifier.fillMaxWidth()) { Text("Выполнить от root / Shizuku") }
                 vm.rootOut?.let {
                     Text(it.take(3000), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
                     OutlinedButton(

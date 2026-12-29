@@ -1,18 +1,47 @@
 package com.pocketcode.tools
 
+import com.pocketcode.phone.shizuku.ShizukuShell
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 
-/** Команды от root (su) на этом телефоне, вне песочницы приложения. */
+/** Команды от root (su) на этом телефоне, вне песочницы приложения. Если su нет, пробуем Shizuku. */
 class RootShell {
     suspend fun run(command: String, cwd: File, timeoutSec: Long): String {
-        val pb = ProcessBuilder("su", "-c", command)
-            .directory(if (cwd.isDirectory) cwd else File("/"))
-            .redirectErrorStream(true)
-        return runProcess(pb, timeoutSec)
+        val dir = if (cwd.isDirectory) cwd else File("/")
+        var suOut: String? = null
+        var suFailed = false
+        if (com.pocketcode.phone.helper.RootShell.su() != null) {
+            try {
+                val pb = ProcessBuilder("su", "-c", command)
+                    .directory(dir)
+                    .redirectErrorStream(true)
+                suOut = runProcess(pb, timeoutSec)
+                suFailed = looksDenied(suOut)
+            } catch (e: Exception) {
+                suFailed = true
+            }
+        } else {
+            suFailed = true
+        }
+        if (!suFailed && suOut != null) return suOut
+        if (ShizukuShell.hasPermission()) {
+            val out = ShizukuShell.run(command, dir, timeoutSec)
+            val who = if (ShizukuShell.isRoot()) "root" else "shell"
+            return if (suOut != null && suOut.isNotBlank()) out + "\n(su недоступен, выполнено через Shizuku: $who)"
+            else out + "\n(выполнено через Shizuku: $who)"
+        }
+        return suOut ?: "su не найден, а Shizuku не разрешён. Открой «Ещё → Root и доступ к данным» → Shizuku и нажми «Разрешить Shizuku»."
     }
 
-    /** Проверка: есть ли su и выдал ли менеджер root доступ приложению. */
+    /** Похоже ли, что su не дал доступ (нет бинарника, отказ, неверный uid). */
+    private fun looksDenied(out: String): Boolean {
+        val t = out.lowercase()
+        return t.contains("not found") || t.contains("no such file") || t.contains("permission denied") ||
+            t.contains("access denied") || t.contains("not allowed") || t.contains("operation not permitted") ||
+            t.startsWith("su недоступен")
+    }
+
+    /** Проверка: есть ли su или Shizuku и выдан ли доступ приложению. */
     suspend fun check(): String = try {
         run("id", File("/"), 30)
     } catch (e: Exception) {

@@ -47,6 +47,8 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Shizuku: проверка, установлено ли приложение Shizuku -->
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <application
@@ -118,6 +120,15 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/quick_widget_info" />
         </receiver>
+
+        <!-- Shizuku: принимает Binder от приложения Shizuku (доступ к shell/root) -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <!-- Python живёт в отдельном процессе, чтобы зависшую программу можно было убить -->
         <provider
