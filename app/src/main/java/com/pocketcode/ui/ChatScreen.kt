@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -96,10 +95,10 @@ fun ChatScreen(
     onOpenExtra: (String) -> Unit = {},
     onSyncExport: () -> Unit = {},
     onSyncImport: () -> Unit = {},
+    imeOpen: Boolean = false,
 ) {
     var showNewChat by remember { mutableStateOf(false) }
     var agUsageOpen by remember { mutableStateOf(false) }
-    val imeOpen = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     var moreMenu by remember { mutableStateOf(false) }
     var dlg by remember { mutableStateOf("") }
     var pickFrom by remember { mutableStateOf(0) }

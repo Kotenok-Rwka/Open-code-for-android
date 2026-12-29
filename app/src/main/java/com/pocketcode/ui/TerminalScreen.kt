@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Alignment
@@ -87,7 +88,15 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
     }
     // При открытой клавиатуре прячем второстепенные панели и укорачиваем подсказку: иначе они
     // съедают высоту списка, и любое поле ввода сбрасывает прокрутку в самое начало.
-    val imeOpen = WindowInsets.isImeVisible
+    // Как в MainActivity: клавиатура считается открытой только если она высокая (>160dp).
+    // Флаг «IME виден» давал ложное срабатывание от небольших нижних вставок и плавающих клавиатур,
+    // и панели терминала оставались скрытыми даже с закрытой клавиатурой.
+    val imeDensity = androidx.compose.ui.platform.LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val imeMinPx = with(imeDensity) { 160.dp.roundToPx() }
+    val imeOpen by remember(imeInsets, imeDensity, imeMinPx) {
+        derivedStateOf { imeInsets.getBottom(imeDensity) > imeMinPx }
+    }
     Scaffold(topBar = {
         AppTopBar(
             title = { Text("Терминал", maxLines = 1) },

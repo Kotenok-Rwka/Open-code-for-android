@@ -456,6 +456,7 @@ class MainActivity : ComponentActivity() {
                                     pickFolderFresh = true
                                     pickFolderAsProject.launch(null)
                                 },
+                                imeOpen = imeOn,
                             )
                             }
                             }
