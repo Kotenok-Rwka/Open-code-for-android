@@ -332,8 +332,7 @@ class MainActivity : ComponentActivity() {
                                 com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Terminal, "Терминал и запуск", "Команды в Linux, кнопки запуска проекта") { openFrom(Screen.HUB_PROJECT, Screen.TERMINAL) },
                                 com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Terminal, "Хостинг проектов", "Боты и серверы на телефоне: фоном или пока открыто, по расписанию") { openFrom(Screen.HUB_PROJECT, Screen.HOST) },
                                 com.pocketcode.ui.hubHeader("Медиа"),
-                                com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Play, "Видео", "Монтаж: вырезать паузы одной кнопкой, без ПК", if (vm.video.busy) "идёт" else null) { openFrom(Screen.HUB_PROJECT, Screen.VIDEO) },
-                                com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Play, "Мультики для TikTok", "Сценарий → герои, озвучка и субтитры → готовый вертикальный ролик", if (vm.toon.busy) "идёт" else null) { openFrom(Screen.HUB_PROJECT, Screen.TOON) },
+                                com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Play, "Видео и мультики", "Мультик: ИИ рисует, анимирует и озвучивает · ИИ-видео по описанию · монтаж и субтитры", if (vm.toon.busy || vm.video.busy || vm.videoGen.busy) "идёт" else null) { openFrom(Screen.HUB_PROJECT, Screen.VIDEO) },
                                 com.pocketcode.ui.hubHeader("Обслуживание"),
                                 com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Archive, "Хранилище", "Размеры папок, поиск файлов, очистка кэша") { openFrom(Screen.HUB_PROJECT, Screen.STORAGE) },
                                 com.pocketcode.ui.HubItem(com.pocketcode.ui.AppIcons.Sliders, "Инструменты проекта", "Поиск по коду, сниппеты, дедуп задач, версии, прогресс") { openFrom(Screen.HUB_PROJECT, Screen.PROJTOOLS) },
@@ -768,13 +767,17 @@ class MainActivity : ComponentActivity() {
                         BackHandler { screen = backTo }
                         com.pocketcode.ui.FeaturesScreen(pocketApp.controller)
                     }
-                    Screen.VIDEO -> {
+                    Screen.VIDEO, Screen.TOON -> {
                         BackHandler { screen = backTo }
-                        com.pocketcode.video.VideoScreen(vm.video, gen = vm.videoGen, onBack = { screen = backTo }, onOpenLinux = { openFrom(Screen.HUB_PROJECT, Screen.LINUX) }, onAsk = { prompt -> screen = Screen.CHAT; vm.send(prompt) })
-                    }
-                    Screen.TOON -> {
-                        BackHandler { screen = backTo }
-                        com.pocketcode.video.toon.ToonScreen(vm.toon, share = { vm.video.shareUri(it) }, toGallery = { vm.video.saveToGallery(it) }, onBack = { screen = backTo })
+                        com.pocketcode.video.MediaHubScreen(
+                            v = vm.video, toon = vm.toon, gen = vm.videoGen,
+                            initialTab = com.pocketcode.video.MediaTab.CARTOON,
+                            onBack = { screen = backTo },
+                            share = { vm.video.shareUri(it) },
+                            toGallery = { vm.video.saveToGallery(it) },
+                            onOpenLinux = { openFrom(Screen.HUB_PROJECT, Screen.LINUX) },
+                            onAsk = { prompt -> screen = Screen.CHAT; vm.send(prompt) },
+                        )
                     }
                     Screen.LANGUAGE -> {
                         BackHandler { screen = backTo }

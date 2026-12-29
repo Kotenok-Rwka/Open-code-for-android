@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 /** Режим «Видео»: выбрать ролик, вырезать паузы, добавить субтитры, сохранить или отправить. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VideoScreen(v: VideoPipeline, onBack: () -> Unit, onOpenLinux: () -> Unit, onAsk: (String) -> Unit = {}, gen: VideoGenerator? = null) {
+fun VideoScreen(v: VideoPipeline, onBack: () -> Unit, onOpenLinux: () -> Unit, onAsk: (String) -> Unit = {}, gen: VideoGenerator? = null, embedded: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -176,7 +176,7 @@ fun VideoScreen(v: VideoPipeline, onBack: () -> Unit, onOpenLinux: () -> Unit, o
         }
     }
 
-    if (genMode && gen != null) {
+    if (!embedded && genMode && gen != null) {
         VideoGenScreen(gen, v, onBack = { genMode = false }, onEdit = { rel -> genMode = false; note = null; v.select(rel) }, onAsk = onAsk)
         return
     }
@@ -204,8 +204,8 @@ fun VideoScreen(v: VideoPipeline, onBack: () -> Unit, onOpenLinux: () -> Unit, o
     }
 
     Scaffold(topBar = {
-        AppTopBar(
-            title = { Text("Видео", maxLines = 1) },
+        if (!embedded) AppTopBar(
+            title = { Text("Монтаж видео", maxLines = 1) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(backIcon(), contentDescription = "Назад") } },
         )
     }) { pad ->
@@ -260,7 +260,7 @@ fun VideoScreen(v: VideoPipeline, onBack: () -> Unit, onOpenLinux: () -> Unit, o
                 OutlinedButton(onClick = { projectsOpen = true }) { Text("Мои проекты") }
             }
 
-            if (gen != null) {
+            if (gen != null && !embedded) {
                 SoftCard {
                     Text("Создать видео нейросетью", style = MaterialTheme.typography.titleMedium)
                     Text(

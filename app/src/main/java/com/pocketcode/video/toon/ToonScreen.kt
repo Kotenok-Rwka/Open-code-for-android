@@ -37,6 +37,7 @@ import com.pocketcode.ui.AppTopBar
 import com.pocketcode.ui.Text
 import com.pocketcode.ui.backIcon
 import com.pocketcode.video.SoftCard
+import com.pocketcode.video.VideoGenerator
 import kotlinx.coroutines.launch
 
 /** Режим «Мультики»: пишете сценарий, приложение рисует героев, озвучивает и собирает вертикальный ролик. */
@@ -47,6 +48,9 @@ fun ToonScreen(
     share: suspend (String) -> Uri,
     toGallery: suspend (String) -> String,
     onBack: () -> Unit,
+    gen: VideoGenerator? = null,
+    embedded: Boolean = false,
+    onOpenGen: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -54,8 +58,8 @@ fun ToonScreen(
     DisposableEffect(Unit) { onDispose { v.saveSettings() } }
 
     Scaffold(topBar = {
-        AppTopBar(
-            title = { Text("Мультики для TikTok", maxLines = 1) },
+        if (!embedded) AppTopBar(
+            title = { Text("Мультик", maxLines = 1) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(backIcon(), contentDescription = "Назад") } },
         )
     }) { pad ->
@@ -112,6 +116,39 @@ fun ToonScreen(
                     Text(v.message, style = MaterialTheme.typography.titleMedium)
                     LinearProgressIndicator(progress = { v.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = { v.cancel() }) { Text("Отменить") }
+                }
+            }
+
+            SoftCard {
+                Text("Кто рисует и анимирует", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = v.aiDraw, enabled = !v.busy, onClick = { v.aiDraw = true }, label = { Text("Нейросеть по API") })
+                    FilterChip(selected = !v.aiDraw, enabled = !v.busy, onClick = { v.aiDraw = false }, label = { Text("Приложение (без ключа)") })
+                }
+                if (v.aiDraw) {
+                    Text(
+                        "Нейросеть сама нарисует и анимирует каждую сцену по сценарию, а голос (движок озвучки ниже) отдельно озвучит героев. Одна сцена — один платный запрос к сервису.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val g = gen
+                    if (g == null || g.key.isBlank()) {
+                        Text(
+                            "Ключ сервиса не задан. Откройте вкладку «ИИ-видео» и вставьте ключ в блок «Сервис и ключ».",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                        )
+                        if (onOpenGen != null) OutlinedButton(enabled = !v.busy, onClick = onOpenGen) { Text("Открыть «ИИ-видео»") }
+                    } else {
+                        Text("Рисует: ${g.preset.label} (${g.settings.provider.label})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    OutlinedTextField(
+                        value = v.aiStyle, onValueChange = { v.aiStyle = it }, enabled = !v.busy,
+                        label = { Text("Стиль рисунка") }, modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 3,
+                    )
+                } else {
+                    Text(
+                        "Герои и фон рисуются кодом на телефоне: быстро и бесплатно, без ключа и интернета.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -205,19 +242,21 @@ fun ToonScreen(
                     "Выключите, если пишете текст для озвучки сами «как слышится». Субтитры при этом остаются обычными.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("Детализированный фон: обои, шторы, тени, свет", Modifier.weight(1f))
-                    Switch(checked = v.detailRender, onCheckedChange = { v.detailRender = it }, enabled = !v.busy)
+                if (!v.aiDraw) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Детализированный фон: обои, шторы, тени, свет", Modifier.weight(1f))
+                        Switch(checked = v.detailRender, onCheckedChange = { v.detailRender = it }, enabled = !v.busy)
+                    }
+                    Text(
+                        "Красивый кодовый рендер без внешних картинок. Ниже можно настроить цвета сцен (по строке: СЦЕНА|цвета, как в экспорте).",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = v.backdrops, onValueChange = { v.backdrops = it }, enabled = !v.busy,
+                        label = { Text("Свои палитры фонов (пусто — базовые)") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 6,
+                    )
                 }
-                Text(
-                    "Красивый кодовый рендер без внешних картинок. Ниже можно настроить цвета сцен (по строке: СЦЕНА|цвета, как в экспорте).",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = v.backdrops, onValueChange = { v.backdrops = it }, enabled = !v.busy,
-                    label = { Text("Свои палитры фонов (пусто — базовые)") },
-                    modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 6,
-                )
                 OutlinedTextField(
                     value = v.dict, onValueChange = { v.dict = it }, enabled = !v.busy,
                     label = { Text("Словарь: слово=как говорить (по строке)") },
@@ -267,7 +306,11 @@ fun ToonScreen(
             }
 
             Button(enabled = !v.busy, onClick = { note = null; v.start() }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (v.episodes > 1) "Придумать и снять серии: ${v.episodes}" else "Сделать мультик")
+                Text(
+                    if (v.episodes > 1) "Придумать и снять серии: ${v.episodes}"
+                    else if (v.aiDraw) "Сделать мультик: ИИ рисует и озвучивает"
+                    else "Сделать мультик"
+                )
             }
             if (v.history.isNotEmpty()) {
                 SoftCard {
@@ -292,7 +335,8 @@ fun ToonScreen(
                 }
             }
             Text(
-                "Герои, фон и субтитры рисуются кодом прямо на телефоне, запись идёт встроенным кодеком, среда Linux не нужна. Ролик вертикальный 720×1280, 30 кадров в секунду.",
+                if (v.aiDraw) "Сцены рисует и анимирует нейросеть по ключу, голос озвучивает выбранный движок, субтитры сохраняются рядом файлом .srt. Сборка идёт на телефоне, среда Linux не нужна."
+                else "Герои, фон и субтитры рисуются кодом прямо на телефоне, запись идёт встроенным кодеком, среда Linux не нужна. Ролик вертикальный 720×1280, 30 кадров в секунду.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 24.dp),
             )

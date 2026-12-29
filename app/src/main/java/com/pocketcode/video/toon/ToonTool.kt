@@ -25,6 +25,7 @@ class ToonTool(private val maker: ToonMaker) : Tool {
         Prop("voices", "string", "Системные TTS-движки через | — по одному на героя", required = false),
         Prop("pitches", "string", "Высота голосов через запятую (1.0 = норма)", required = false),
         Prop("rates", "string", "Скорость голосов через запятую (1.0 = норма)", required = false),
+        Prop("ai_draw", "boolean", "true — сцены рисует и анимирует нейросеть по API (нужен ключ видео-сервиса), false — рисует приложение (по умолчанию из настроек)", required = false),
     )
 
     // Снимает видео, нагружает процессор и может тратить токены и деньги за озвучку
@@ -46,7 +47,13 @@ class ToonTool(private val maker: ToonMaker) : Tool {
         }
         input.str("pitches")?.takeIf { it.isNotBlank() }?.let { maker.multiPitches = it }
         input.str("rates")?.takeIf { it.isNotBlank() }?.let { maker.multiRates = it }
-        val rel = maker.produce(topic, script, minSec, fmt)
-        return "Мультик готов: $rel (его можно открыть на экране «Мультики для TikTok», там же продолжение истории)."
+        val prevAi = maker.aiDraw
+        input.bool("ai_draw")?.let { maker.aiDraw = it }
+        val rel = try {
+            maker.produce(topic, script, minSec, fmt)
+        } finally {
+            maker.aiDraw = prevAi
+        }
+        return "Мультик готов: $rel (его можно открыть на экране «Видео и мультики → Мультик», там же продолжение истории)."
     }
 }

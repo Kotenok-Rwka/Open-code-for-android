@@ -259,3 +259,72 @@ class ToonEncoder(
         return null
     }
 }
+
+/**
+ * Склейка сцен, нарисованных нейросетью, в один MP4 без перекодирования и без ffmpeg.
+ * Каждая сцена обрезается по своей длительности, чтобы картинка совпадала с голосом.
+ */
+object ToonVideoJoin {
+    fun concat(clips: List<File>, segSeconds: List<Double>, out: File) {
+        require(clips.isNotEmpty()) { "Нет сцен для склейки" }
+        val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var started = false
+        var firstFormat: MediaFormat? = null
+        val extractors = ArrayList<MediaExtractor>()
+        try {
+            var videoTrack = -1
+            var offsetUs = 0L
+            val buf = ByteBuffer.allocate(8 * 1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            for ((i, clip) in clips.withIndex()) {
+                val ex = MediaExtractor().apply { setDataSource(clip.absolutePath) }
+                extractors += ex
+                val track = (0 until ex.trackCount).firstOrNull {
+                    ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+                } ?: throw IllegalStateException("В сцене ${i + 1} нет видео: ${clip.name}")
+                val fmt = ex.getTrackFormat(track)
+                val first = firstFormat
+                if (first == null) {
+                    firstFormat = fmt
+                    videoTrack = muxer.addTrack(fmt)
+                    val rot = if (fmt.containsKey(MediaFormat.KEY_ROTATION)) runCatching { fmt.getInteger(MediaFormat.KEY_ROTATION) }.getOrDefault(0) else 0
+                    if (rot != 0) muxer.setOrientationHint(rot)
+                    muxer.start()
+                    started = true
+                } else {
+                    val w = fmt.getInteger(MediaFormat.KEY_WIDTH)
+                    val h = fmt.getInteger(MediaFormat.KEY_HEIGHT)
+                    val w0 = first.getInteger(MediaFormat.KEY_WIDTH)
+                    val h0 = first.getInteger(MediaFormat.KEY_HEIGHT)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME)
+                    val mime0 = first.getString(MediaFormat.KEY_MIME)
+                    if (w != w0 || h != h0 || mime != mime0) {
+                        throw IllegalStateException("Сцены получились разного размера ($w×$h вместо $w0×$h0). Нейросеть вернула разный формат: повторите или выберите другую модель.")
+                    }
+                }
+                ex.selectTrack(track)
+                val needSec = segSeconds.getOrNull(i) ?: Double.MAX_VALUE
+                val segUs = if (needSec >= Double.MAX_VALUE / 2) Long.MAX_VALUE else (needSec.coerceAtLeast(0.1) * 1_000_000.0).toLong()
+                var firstTs = -1L
+                while (true) {
+                    val ts = ex.sampleTime
+                    if (ts < 0) break
+                    if (firstTs < 0) firstTs = ts
+                    val rel = ts - firstTs
+                    if (rel >= segUs) break
+                    buf.clear()
+                    val size = ex.readSampleData(buf, 0)
+                    if (size < 0) break
+                    info.set(0, size, offsetUs + rel, if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    muxer.writeSampleData(videoTrack, buf, info)
+                    ex.advance()
+                }
+                offsetUs += segUs.coerceAtMost(3_600_000_000L)
+            }
+        } finally {
+            if (started) runCatching { muxer.stop() }
+            runCatching { muxer.release() }
+            extractors.forEach { runCatching { it.release() } }
+        }
+    }
+}

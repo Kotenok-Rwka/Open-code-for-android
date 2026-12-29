@@ -44,11 +44,19 @@ import kotlinx.coroutines.launch
 /** Экран «Создать видео нейросетью»: ключ сервиса, описание, формат и результат. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VideoGenScreen(g: VideoGenerator, v: VideoPipeline, onBack: () -> Unit, onEdit: (String) -> Unit, onAsk: (String) -> Unit = {}) {
+fun VideoGenScreen(
+    g: VideoGenerator,
+    v: VideoPipeline,
+    onBack: () -> Unit,
+    onEdit: (String) -> Unit,
+    onAsk: (String) -> Unit = {},
+    embedded: Boolean = false,
+    onOpenCartoon: (() -> Unit)? = null,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
-    BackHandler { onBack() }
+    if (!embedded) BackHandler { onBack() }
 
     var prompt by rememberSaveable { mutableStateOf("") }
     var aspect by rememberSaveable { mutableStateOf("16:9") }
@@ -64,7 +72,7 @@ fun VideoGenScreen(g: VideoGenerator, v: VideoPipeline, onBack: () -> Unit, onEd
     val preset = g.preset
 
     Scaffold(topBar = {
-        AppTopBar(
+        if (!embedded) AppTopBar(
             title = { Text("Создать видео по API", maxLines = 1) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(backIcon(), contentDescription = "Назад") } },
         )
@@ -73,6 +81,16 @@ fun VideoGenScreen(g: VideoGenerator, v: VideoPipeline, onBack: () -> Unit, onEd
             Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (onOpenCartoon != null) {
+                SoftCard {
+                    Text("Мультик: ИИ рисует, анимирует и озвучивает", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Здесь нейросеть делает один ролик по описанию. Чтобы она сама нарисовала сцены по сценарию, а героев озвучил голос, откройте вкладку «Мультик».",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(enabled = !g.busy, onClick = onOpenCartoon) { Text("Открыть «Мультик»") }
+                }
+            }
             SoftCard {
                 Text("1. Сервис и ключ", style = MaterialTheme.typography.titleMedium)
                 Text(

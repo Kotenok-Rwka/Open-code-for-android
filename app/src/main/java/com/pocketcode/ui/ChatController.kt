@@ -8899,8 +8899,15 @@ class ChatController(
 
     private var serviceHeld = false
 
-    /** Монтаж видео тоже держит сервис, чтобы Android не убил ffmpeg при свёрнутом приложении. */
-    private var videoHold = false
+    /** Монтаж, мультик и ИИ-видео держат сервис, чтобы Android не убил работу при свёрнутом приложении. */
+    private var videoHolds = 0
+
+    private fun holdVideo() { videoHolds++; startService() }
+
+    private fun releaseVideo() {
+        videoHolds = (videoHolds - 1).coerceAtLeast(0)
+        if (videoHolds == 0 && !running) stopService()
+    }
 
     /** Режим «Видео»: монтаж через ffmpeg в среде Linux. */
     val video: VideoPipeline by lazy {
@@ -8910,8 +8917,8 @@ class ChatController(
             root = { workspace.root },
             linuxReady = { linuxActive },
             proxyEnv = { proxyEnv() },
-            keepAlive = { videoHold = true; startService() },
-            release = { videoHold = false; if (!running) stopService() },
+            keepAlive = { holdVideo() },
+            release = { releaseVideo() },
             appVisible = { appVisible },
             speechLoad = {
                 SpeechConfig(
@@ -8942,8 +8949,9 @@ class ChatController(
             secret = { k -> if (k.isNotBlank()) Secrets.known = Secrets.known + k },
             fallbackKey = { url -> profiles.firstOrNull { it.apiKey.isNotBlank() && sameHost(it.baseUrl, url) }?.let { it.apiKey to it.label } },
             proxy = { netProxy },
-            keepAlive = { videoHold = true; startService() },
-            release = { videoHold = false; if (!running) stopService() },
+            keepAlive = { holdVideo() },
+            release = { releaseVideo() },
+            videoGen = { videoGen },
             generate = { system, user ->
                 val p = profiles.firstOrNull { it.id == activeProfileId } ?: throw IllegalStateException("Не выбран профиль API для нейросети.")
                 require(p.apiKey.isNotBlank()) { "У активного профиля API нет ключа: нейросеть не может написать сценарий." }
@@ -8978,8 +8986,8 @@ class ChatController(
                     if (k.isNotBlank()) Secrets.known = Secrets.known + k
                 }
             },
-            keepAlive = { videoHold = true; startService() },
-            release = { videoHold = false; if (!running) stopService() },
+            keepAlive = { holdVideo() },
+            release = { releaseVideo() },
             proxy = { netProxy },
         )
     }
@@ -9028,7 +9036,7 @@ class ChatController(
     }
 
     private fun stopService() {
-        if (videoHold) return
+        if (videoHolds > 0) return
         if (!serviceHeld) return
         serviceHeld = false
         if (serviceUsers.decrementAndGet() > 0) return

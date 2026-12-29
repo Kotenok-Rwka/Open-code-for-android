@@ -52,6 +52,8 @@ class ToonMaker(
     private val release: () -> Unit,
     /** Спрашивает нейросеть профиля: (система, запрос) → ответ. */
     private val generate: suspend (String, String) -> String,
+    /** Видео-нейросеть по ключу: рисует и анимирует сцены, когда включён режим «Рисует ИИ». */
+    private val videoGen: () -> com.pocketcode.video.VideoGenerator? = { null },
 ) {
     var stage by mutableStateOf(ToonStage.IDLE)
         private set
@@ -106,6 +108,10 @@ class ToonMaker(
     var choiceCount by mutableStateOf((get("toonChoiceCount")?.toIntOrNull() ?: 0).coerceIn(0, 8))
     /** Всегда озвучивать: SILENT доступен только явным выбором в настройках. */
     var alwaysVoice by mutableStateOf((get("toonAlwaysVoice") ?: "1") == "1")
+    /** Сцены рисует и анимирует нейросеть по API, а голос и субтитры делает приложение. */
+    var aiDraw by mutableStateOf(get("toonAiDraw") == "1")
+    /** Стиль рисунка для видео-нейросети. */
+    var aiStyle by mutableStateOf(get("toonAiStyle") ?: "яркий 2D мультфильм, плоские персонажи, как в TikTok")
 
     // сочинение сценария и серии
     var topic by mutableStateOf("")
@@ -143,6 +149,8 @@ class ToonMaker(
         put("toonExtraParams", extraParams.trim())
         put("toonChoiceCount", choiceCount.toString())
         put("toonAlwaysVoice", if (alwaysVoice) "1" else "0")
+        put("toonAiDraw", if (aiDraw) "1" else "0")
+        put("toonAiStyle", aiStyle.trim())
         put("toonFormat", format.name)
         put("toonMin", minSeconds.toString())
         if (key.isNotBlank()) secret(key.trim())
@@ -360,6 +368,8 @@ class ToonMaker(
             } ?: ""
             val choicePcm = if (voice != null && sc.choice != null) voice.speak(choiceText, 4) else null
             val plan = ToonTimeline.build(sc, pcms, texts, choicePcm, choiceText, minTotal = minSeconds.toDouble())
+            // Режим «Рисует ИИ»: сцены рисует и анимирует видео-нейросеть, голос уже готов в plan.mix.
+            if (aiDraw) return makeAi(sc, plan, cast, heroes)
             val frames = plan.frames(fps)
 
             // подготовка: рот и субтитры
@@ -439,5 +449,65 @@ class ToonMaker(
         } finally {
             voice?.close()
         }
+    }
+
+    /** Рисует и анимирует сцены нейросетью по сценарию, потом склеивает их со своей озвучкой. */
+    private suspend fun makeAi(sc: ToonScript, plan: ToonPlan, cast: Map<String, ToonCharacter>, heroes: List<String>): String {
+        val gen = videoGen() ?: throw IllegalStateException("Рисование сцен нейросетью недоступно: сервис видео не настроен.")
+        require(gen.key.isNotBlank()) {
+            "Для рисования сцен нейросетью нужен ключ в разделе «Видео и мультики → ИИ-видео» (fal.ai, Replicate или Google Gemini). " +
+                "Или выберите «Рисует приложение» — тогда ключ не нужен."
+        }
+        val preset = gen.preset
+        val scenes = ToonAi.scenes(plan)
+        require(scenes.isNotEmpty()) { "В сценарии нет реплик, чтобы рисовать сцены." }
+        val files = ArrayList<File>()
+        val durations = ArrayList<Double>()
+        for (s in scenes) {
+            if (cancelFlag) throw CancellationException()
+            stage = ToonStage.DRAW
+            message = "Рисую сцену ${s.index + 1} из ${scenes.size} (${preset.label})"
+            progress = 0.25f + 0.6f * s.index / scenes.size
+            val prompt = ToonAi.prompt(s, sc, heroes, cast, aiStyle, scenes.size)
+            val aspect = if ("9:16" in preset.aspects || preset.aspects.isEmpty()) "9:16" else preset.aspects.first()
+            val dur = ToonAi.pickDuration(s.seconds, preset)
+            val rel = gen.generate(
+                com.pocketcode.video.GenRequest(
+                    prompt = prompt,
+                    aspect = aspect,
+                    duration = dur,
+                    resolution = preset.defaultResolution,
+                    audio = false,
+                )
+            )
+            files += File(root(), rel)
+            durations += s.seconds
+        }
+        if (cancelFlag) throw CancellationException()
+        stage = ToonStage.DRAW
+        message = "Собираю сцены и голос"
+        progress = 0.9f
+        val cache = File(app.cacheDir, "toon").apply { mkdirs() }
+        val vTmp = File(cache, "ai_v.mp4")
+        val aTmp = File(cache, "ai_a.m4a")
+        vTmp.delete(); aTmp.delete()
+        ToonVideoJoin.concat(files, durations, vTmp)
+        val hasAudio = plan.mix.any { it.toInt() != 0 }
+        val enc = ToonEncoder(720, 1280, 30, ToonQuality.TIKTOK.bitrate)
+        if (hasAudio) enc.encodeAudio(aTmp, plan.mix, ToonTimeline.RATE) { cancelFlag }
+        val dir = File(root(), "video").apply { mkdirs() }
+        val name = "toon_ai_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+        val out = File(dir, name)
+        enc.mux(vTmp, if (hasAudio) aTmp else null, out)
+        runCatching {
+            val subs = plan.clips.flatMap { c -> ToonSubs.timed(ToonSubs.chunks(c.line.sub), c.start, c.end) }
+            if (subs.isNotEmpty()) File(dir, name.removeSuffix(".mp4") + ".srt").writeText(ToonAi.srt(subs), Charsets.UTF_8)
+            val cap = ToonCaption.caption(sc.title, ToonPlanner.hook(sc.lines.firstOrNull()?.sub ?: ""), (sc.scene ?: ToonScene.CITY).name)
+            File(dir, name.removeSuffix(".mp4") + ".txt").writeText(cap, Charsets.UTF_8)
+        }
+        runCatching { vTmp.delete(); aTmp.delete() }
+        // Сцены, нарисованные нейросетью, оставляем в video/: они оплачены и пригодятся для монтажа.
+        progress = 1f
+        return "video/$name"
     }
 }
