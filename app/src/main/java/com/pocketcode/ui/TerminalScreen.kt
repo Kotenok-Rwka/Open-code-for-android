@@ -127,7 +127,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                             AssistChip(onClick = { vm.termRun(AntigravityCli.checkCommand(), 180) }, label = { Text("Antigravity: проверка") })
                             AssistChip(onClick = { vm.termRun("export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version", 120) }, label = { Text("Версия agy") })
                             AssistChip(onClick = { vm.agLogin() }, label = { Text("Antigravity: войти") })
-                            AssistChip(onClick = { vm.termRun(AntigravityCli.logoutCommand(), 120) }, label = { Text("Antigravity: выйти") })
+                            AssistChip(onClick = { vm.agLogout() }, label = { Text("Antigravity: выйти") })
                         }
                     }
                     Text("Команды идут в ту же среду, что и у агента (Linux, если включён, иначе Android-оболочка), в папке проекта. Лимит одной команды 10 минут (кнопка «Стоп» прервёт раньше).", style = MaterialTheme.typography.bodySmall)

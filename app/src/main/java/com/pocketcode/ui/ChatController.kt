@@ -3150,6 +3150,15 @@ class ChatController(
                 e.done = true
                 if (c.contains("OpenCode 2: установка")) refreshOc2Version()
                 if (Regex("opencode\\s+auth\\b").containsMatchIn(c)) { refreshOcProviders(); refreshOcV2Providers() }
+                // Смена аккаунта Antigravity: лимиты старого аккаунта больше не показываем,
+                // после входа сразу запрашиваем лимиты нового.
+                if (Regex("agy\\s+logout\\b").containsMatchIn(c)) {
+                    resetAgUsage()
+                } else if (Regex("agy\\s+login\\b(?!\\s+--status)").containsMatchIn(c)) {
+                    resetAgUsage()
+                    checkAg()
+                    if (antigravityMode) loadAgUsage()
+                }
             }
         }
     }
@@ -4946,8 +4955,21 @@ class ChatController(
     var agUsageError by mutableStateOf("")
         private set
     private var agUsageLoadedAt = 0L
+    private var agUsageGen = 0
+
+    /** Сбрасывает показанные лимиты: после смены аккаунта старые цифры не должны оставаться на экране. */
+    fun resetAgUsage() {
+        agUsageGen++
+        agUsageGroups = emptyList()
+        agUsageText = ""
+        agUsageError = ""
+        agUsageLoadedAt = 0L
+        agUsageBusy = false
+    }
+
     fun loadAgUsage() {
         if (agUsageBusy || !linuxActive) return
+        val gen = agUsageGen
         agUsageBusy = true
         if (agUsageGroups.isEmpty()) agUsageText = "Проверяю лимиты…"
         agUsageError = ""
@@ -4955,6 +4977,8 @@ class ChatController(
             val out = runCatching {
                 runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy usage 2>&1 | head -c 4000", 60)
             }.getOrNull()
+            // Пока шёл запрос, аккаунт сменили: результат старого аккаунта не показываем.
+            if (gen != agUsageGen) return@launch
             agUsageText = out?.trim().orEmpty()
             val groups = AntigravityUsage.parse(agUsageText)
             when {
@@ -5078,7 +5102,12 @@ class ChatController(
                 runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --status >/tmp/ag-status.log 2>&1 && echo __ok || echo __no; head -c 400 /tmp/ag-status.log", 90)
             }.getOrDefault("__no")
             if (st.contains("__ok")) {
+                val wasOut = agStatus == "no_login"
                 agStatus = "ok"; agStatusNote = ""
+                if (wasOut || agUsageLoadedAt == 0L) {
+                    resetAgUsage()
+                    if (antigravityMode) ensureAgUsage(0L)
+                }
             } else {
                 val note = st.replace("__ok", "").replace("__no", "").trim()
                 // В старых версиях agy может не быть --status: тогда считаем, что вход, возможно, есть
@@ -5258,6 +5287,7 @@ class ChatController(
     /** Выход из аккаунта Antigravity. */
     fun agLogout() {
         agVerifyUrl = ""
+        resetAgUsage()
         termRun(AntigravityCli.logoutCommand(), 120)
         agStatus = "no_login"; agStatusNote = ""
     }
