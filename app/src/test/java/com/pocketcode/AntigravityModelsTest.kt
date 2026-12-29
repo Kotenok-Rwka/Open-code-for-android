@@ -477,10 +477,13 @@ class AntigravityModelsTest {
         assertTrue(AntigravityCli.unknownModelHint(err, "gemini-pro-orchestrator-neon")!!.contains("gemini-pro-orchestrator-neon"))
         assertFalse(AntigravityCli.unknownModel("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"))
         assertNull(AntigravityCli.unknownModelHint("network error", "x"))
-        // Истёкший вход: agy не дождался подтверждения.
+        // Истёкший вход: agy не дождался подтверждения, хотя login --status мог ещё показывать вход.
         val auth = AntigravityCli.authTimedOutHint("Error: timed out waiting for authentication")
         assertTrue(auth != null && auth.contains("Antigravity: войти"))
+        assertTrue(AntigravityCli.authTimedOutHint("Fetching available models...\nError: Please sign in to view available models.") != null)
+        assertTrue(AntigravityCli.authTimedOutHint("Error: unauthenticated") != null)
         assertNull(AntigravityCli.authTimedOutHint("invalid model selection"))
+        assertNull(AntigravityCli.authTimedOutHint("network timeout"))
     }
 
     @Test

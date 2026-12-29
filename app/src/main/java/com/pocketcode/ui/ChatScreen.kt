@@ -329,43 +329,65 @@ fun ChatScreen(
                     }
                 }
             }
-            // Плашка лимитов и контекста Antigravity: видна в режиме Antigravity, пока агент не работает.
-            // При открытой клавиатуре её прячем: иначе вместе с приложенными фото она съедает высоту
-            // и поле ввода сжимается так, что набранный текст не прочитать.
-            if (vm.antigravityMode && !vm.running && !imeOpen && (vm.agUsageBusy || vm.agUsageGroups.isNotEmpty() || vm.agUsageError.isNotBlank() || vm.agContextTokens > 0)) {
+            // Плашка лимитов и контекста Antigravity: видна всё время в режиме Antigravity, пока агент не работает.
+            // Старые цифры и ошибка не скрывают плашку. При открытой клавиатуре показываем только
+            // одну строку, чтобы вместе с приложенными фото поле ввода не сжималось.
+            if (vm.antigravityMode && !vm.running) {
                 val low = AntigravityUsage.low(vm.agUsageGroups)
+                val shortWarn = when {
+                    vm.agUsageNeedsLogin && vm.agUsageGroups.isNotEmpty() ->
+                        "Лимиты не обновились: agy не принял вход. Показаны прошлые данные."
+                    vm.agUsageNeedsLogin -> "Вход Antigravity не принят. Нажми, чтобы открыть и войти заново."
+                    else -> vm.agUsageError.lineSequence().firstOrNull { it.isNotBlank() }
+                        ?: vm.agUsageText.lineSequence().firstOrNull { it.isNotBlank() && !it.contains("Проверяю") }.orEmpty()
+                }
                 androidx.compose.material3.Surface(
                     color = if (low) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clickable { agUsageOpen = true },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clickable {
+                        if (vm.agUsageGroups.isEmpty() && vm.agUsageError.isBlank() && !vm.agUsageBusy) vm.loadAgUsage()
+                        agUsageOpen = true
+                    },
                 ) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                if (vm.agUsageBusy && vm.agUsageGroups.isEmpty()) "Лимиты Antigravity: проверяю…" else "Лимиты Antigravity",
+                                when {
+                                    vm.agUsageBusy && vm.agUsageGroups.isEmpty() -> "Лимиты Antigravity: проверяю…"
+                                    vm.agUsageGroups.isEmpty() && vm.agUsageError.isBlank() && !vm.agUsageBusy ->
+                                        "Лимиты Antigravity: нажми, чтобы обновить"
+                                    else -> "Лимиты Antigravity"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (!vm.agUsageBusy) Text("подробнее ▾", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!vm.agUsageBusy && !imeOpen) Text("подробнее ▾", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (vm.agUsageGroups.isNotEmpty()) {
-                            AntigravityUsage.summaryLines(vm.agUsageGroups).forEach { line ->
+                        if (imeOpen) {
+                            val line = AntigravityUsage.summaryLines(vm.agUsageGroups).firstOrNull()
+                                ?: shortWarn.ifBlank { "нажми, чтобы открыть лимиты" }
+                            Text(line, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            if (vm.agUsageGroups.isNotEmpty()) {
+                                AntigravityUsage.summaryLines(vm.agUsageGroups).forEach { line ->
+                                    Text(
+                                        line,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (shortWarn.isNotBlank()) {
+                                Text(shortWarn, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (vm.agContextTokens > 0) {
                                 Text(
-                                    line,
+                                    "Контекст беседы: ${AntigravityCli.tokens(vm.agContextTokens)} токенов",
                                     style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        } else if (vm.agUsageError.isNotBlank()) {
-                            Text(vm.agUsageError, style = MaterialTheme.typography.labelSmall)
-                        }
-                        if (vm.agContextTokens > 0) {
-                            Text(
-                                "Контекст беседы: ${AntigravityCli.tokens(vm.agContextTokens)} токенов",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
@@ -937,6 +959,7 @@ fun ChatScreen(
                             if (vm.agUsageGroups.isNotEmpty()) Text(AntigravityUsage.detail(vm.agUsageGroups), style = MaterialTheme.typography.bodySmall)
                             else if (vm.agUsageText.isNotBlank()) Text(vm.agUsageText, style = MaterialTheme.typography.bodySmall)
                             if (vm.agUsageError.isNotBlank()) Text(vm.agUsageError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            if (vm.agUsageNeedsLogin) TextButton(onClick = { agSettings = false; vm.agLogin(); onOpenTerminal() }) { Text("Antigravity: войти заново") }
                             Text("Права и хуки: в чате PocketCode запускает agy с --dangerously-skip-permissions, чтобы агент не ждал подтверждений. Файл настроек agy — ~/.gemini/antigravity-cli/settings.json (permissions.allow/ask/deny, toolPermission), MCP можно добавить командой agy mcp add в Терминале, свои агенты лежат в .agents/agents/*.md.", style = MaterialTheme.typography.labelSmall)
                         }
                     },
@@ -965,10 +988,13 @@ fun ChatScreen(
                                     }
                                 }
                                 Text("Остаток общий на все модели группы: у Gemini и у Claude/GPT лимиты отдельные. Показано, сколько осталось, а не сколько израсходовано.", style = MaterialTheme.typography.labelSmall)
-                            } else if (vm.agUsageText.isNotBlank()) {
+                            } else if (vm.agUsageText.isNotBlank() && vm.agUsageText != "Проверяю лимиты…") {
                                 Text(vm.agUsageText, style = MaterialTheme.typography.bodySmall)
                             }
                             if (vm.agUsageError.isNotBlank()) Text(vm.agUsageError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            if (vm.agUsageNeedsLogin) {
+                                TextButton(onClick = { agUsageOpen = false; vm.agLogin(); onOpenTerminal() }) { Text("Antigravity: войти заново") }
+                            }
                         }
                     },
                     confirmButton = { TextButton(onClick = { agUsageOpen = false }) { Text("Закрыть") } },

@@ -253,15 +253,23 @@ echo "старый agy возвращён после прерванного об
             "Выбери доступную модель в списке (кнопка с моделью в чате) или оставь «модель по умолчанию»."
     }
 
-    /** Вход в Antigravity не завершён: agy не дождался подтверждения (`timed out waiting for authentication`). */
+    /**
+     * agy не принял сохранённый вход: «timed out waiting for authentication», «Please sign in» и подобные.
+     * Бывает, когда сессия agy устарела или вход одновременно обновляли несколько процессов agy,
+     * даже если `agy login --status` ещё показывает вход.
+     */
     fun authTimedOutHint(raw: String): String? {
         val s = raw.lowercase()
         val hit = s.contains("timed out waiting for authentication") || s.contains("authentication timed out") ||
-            s.contains("login timed out")
+            s.contains("login timed out") || s.contains("waiting for authentication") ||
+            s.contains("please sign in") || s.contains("please log in") ||
+            s.contains("not signed in") || s.contains("not logged in") || s.contains("unauthenticated")
         if (!hit) return null
-        return "Вход в Antigravity не завершён: agy не дождался подтверждения входа. " +
-            "Нажми в Терминале «Antigravity: войти», открой ссылку и введи код подтверждения. " +
-            "Если ссылка уже не работает — нажми «Antigravity: войти» ещё раз. Нужен VPN в поддерживаемой стране."
+        return "Antigravity не принял сохранённый вход: agy не смог подтвердить аккаунт " +
+            "(обычно «timed out waiting for authentication»). Так бывает, если сессия agy устарела " +
+            "или вход одновременно обновляли несколько команд agy. PocketCode уже повторил запрос сам; " +
+            "если ошибка осталась — нажми «Antigravity: войти», открой ссылку и введи код подтверждения. " +
+            "Нужен VPN в поддерживаемой стране."
     }
 
     /** Убирает один флаг и его значение из строки флагов. */

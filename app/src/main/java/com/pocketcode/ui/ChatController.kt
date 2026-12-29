@@ -4790,12 +4790,15 @@ class ChatController(
     /** Список моделей из `agy models`: одно имя на строку, slug и подпись через табуляцию. */
     fun loadAgModels() {
         if (agModelsBusy || !linuxActive) return
+        if (running) { agModelsNote = "Идёт запрос Antigravity — список моделей обновлю после ответа."; return }
         agModelsBusy = true
         agModelsNote = ""
         scope.launch {
             val raw = runCatching {
-                withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
-                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy models 2>&1", 90)
+                agCliLock.withLock {
+                    withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
+                    runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy models 2>&1", 90)
+                }
             }.getOrDefault("")
             agModelList = AntigravityCli.parseModels(raw)
             // Модель, сохранённая в чате раньше, могла исчезнуть из agy (другая версия или аккаунт):
@@ -4910,11 +4913,14 @@ class ChatController(
     /** Список своих агентов из `agy agents` для окна настроек Antigravity. */
     fun loadAgAgents() {
         if (agAgentsBusy || !linuxActive) return
+        if (running) { agAgentsNote = "Идёт запрос Antigravity — список агентов обновлю после ответа."; return }
         agAgentsBusy = true
         agAgentsNote = ""
         scope.launch {
             val raw = runCatching {
-                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy agents 2>&1", 60)
+                agCliLock.withLock {
+                    runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy agents 2>&1", 60)
+                }
             }.getOrDefault("")
             agAgentList = AntigravityCli.parseAgents(raw)
             agAgentsNote = if (agAgentList.isEmpty()) {
@@ -4946,10 +4952,13 @@ class ChatController(
         private set
     fun loadAgMcp() {
         if (agMcpBusy || !linuxActive) return
+        if (running) { agMcpText = "Идёт запрос Antigravity — проверю MCP после ответа."; return }
         agMcpBusy = true
         scope.launch {
             val raw = runCatching {
-                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy mcp list 2>&1 | head -c 1200", 60)
+                agCliLock.withLock {
+                    runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy mcp list 2>&1 | head -c 1200", 60)
+                }
             }.getOrDefault("не удалось запустить agy mcp list").trim().ifBlank { "MCP-серверы не настроены. Добавить: agy mcp add <имя> <команда>" }
             val authHint = AntigravityCli.authTimedOutHint(raw)
             agMcpText = if (authHint != null) raw + "\n\n" + authHint else raw
@@ -4957,17 +4966,23 @@ class ChatController(
         }
     }
 
-    /** Лимиты Antigravity (`agy usage`). */
+    /** Лимиты Antigravity (`agy usage`). Последние удачные цифры держим в кэше, чтобы плашка не пропадала. */
     var agUsageText by mutableStateOf("")
         private set
     var agUsageBusy by mutableStateOf(false)
         private set
-    var agUsageGroups by mutableStateOf<List<AntigravityUsage.Group>>(emptyList())
+    var agUsageGroups by mutableStateOf(AntigravityUsage.parse(settingsStore.rawGet("agUsageCache").orEmpty()))
         private set
     var agUsageError by mutableStateOf("")
         private set
+    /** agy не принял сохранённый вход при запросе лимитов: предлагаем войти заново. */
+    var agUsageNeedsLogin by mutableStateOf(false)
+        private set
     private var agUsageLoadedAt = 0L
     private var agUsageGen = 0
+
+    /** Один agy за раз: параллельные запуски ломают обновление входа («timed out waiting for authentication»). */
+    private val agCliLock = kotlinx.coroutines.sync.Mutex()
 
     /** Сбрасывает показанные лимиты: после смены аккаунта старые цифры не должны оставаться на экране. */
     fun resetAgUsage() {
@@ -4975,32 +4990,68 @@ class ChatController(
         agUsageGroups = emptyList()
         agUsageText = ""
         agUsageError = ""
+        agUsageNeedsLogin = false
         agUsageLoadedAt = 0L
         agUsageBusy = false
+        settingsStore.rawPut("agUsageCache", "")
     }
 
     fun loadAgUsage() {
-        if (agUsageBusy || !linuxActive) return
+        if (agUsageBusy || !linuxActive || running) return
         val gen = agUsageGen
         agUsageBusy = true
         if (agUsageGroups.isEmpty()) agUsageText = "Проверяю лимиты…"
         agUsageError = ""
         scope.launch {
-            val out = runCatching {
-                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy usage 2>&1 | head -c 4000", 60)
-            }.getOrNull()
+            val cmd = proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy usage 2>&1 | head -c 4000"
+            var out: String? = null
+            // Две попытки: если agy не принял сохранённый вход (устаревшая сессия),
+            // повтор после короткой паузы обычно проходит.
+            for (pass in 0..1) {
+                out = runCatching {
+                    agCliLock.withLock {
+                        if (gen != agUsageGen) return@withLock null
+                        // Небольшая пауза: предыдущий agy (запрос в чате) должен успеть выйти.
+                        delay(if (pass == 0) 300 else 1500)
+                        runFull(cmd, 60)
+                    }
+                }.getOrNull()
+                if (gen != agUsageGen) return@launch
+                if (pass == 1 || AntigravityCli.authTimedOutHint(out.orEmpty()) == null) break
+                AppLog.log("AGY", "agy usage не принял вход — повторяю запрос")
+            }
             // Пока шёл запрос, аккаунт сменили: результат старого аккаунта не показываем.
             if (gen != agUsageGen) return@launch
-            agUsageText = out?.trim().orEmpty()
-            val groups = AntigravityUsage.parse(agUsageText)
-            val authHint = AntigravityCli.authTimedOutHint(agUsageText)
+            val text = out?.trim().orEmpty()
+            val groups = AntigravityUsage.parse(text)
+            val authHint = AntigravityCli.authTimedOutHint(text)
+            val hadGroups = agUsageGroups.isNotEmpty()
+            agUsageText = text
             when {
-                out == null -> agUsageError = "не удалось запустить agy usage"
-                authHint != null -> agUsageError = authHint
-                groups.isEmpty() -> agUsageText = agUsageText.ifBlank { "agy ничего не ответил про лимиты (нужна версия 1.5.22 или новее)." }
+                groups.isNotEmpty() -> {
+                    agUsageGroups = groups
+                    agUsageError = ""
+                    agUsageNeedsLogin = false
+                    agUsageLoadedAt = System.currentTimeMillis()
+                    settingsStore.rawPut("agUsageCache", text)
+                }
+                authHint != null -> {
+                    // Старые цифры оставляем на плашке: лимиты не должны исчезать из-за сбоя входа.
+                    agUsageNeedsLogin = true
+                    agUsageError = authHint
+                    agUsageLoadedAt = if (hadGroups) agUsageLoadedAt else 0L
+                }
+                out == null -> {
+                    agUsageNeedsLogin = false
+                    agUsageError = "не удалось запустить agy usage"
+                    agUsageLoadedAt = if (hadGroups) agUsageLoadedAt else 0L
+                }
+                else -> {
+                    agUsageNeedsLogin = false
+                    agUsageText = text.ifBlank { "agy ничего не ответил про лимиты (нужна версия 1.5.22 или новее)." }
+                    agUsageLoadedAt = if (hadGroups) agUsageLoadedAt else 0L
+                }
             }
-            agUsageGroups = groups
-            agUsageLoadedAt = if (groups.isNotEmpty()) System.currentTimeMillis() else 0L
             agUsageBusy = false
         }
     }
@@ -5100,27 +5151,35 @@ class ChatController(
 
     /** Проверяет, установлен ли agy и выполнен ли вход (`agy login --status`). */
     fun checkAg() {
-        if (agStatus == "checking") return
+        if (agStatus == "checking" || running) return
         if (!linuxActive) { agStatus = "no_linux"; agStatusNote = ""; return }
         agStatus = "checking"; agStatusNote = ""
         scope.launch {
             val found = runCatching {
-                runFull("if command -v agy >/dev/null 2>&1 || [ -x /usr/local/bin/agy ] || [ -x /usr/local/libexec/agy ] || [ -x \"\$HOME/.local/bin/agy\" ]; then echo yes; else echo no; fi", 30)
+                agCliLock.withLock {
+                    runFull("if command -v agy >/dev/null 2>&1 || [ -x /usr/local/bin/agy ] || [ -x /usr/local/libexec/agy ] || [ -x \"\$HOME/.local/bin/agy\" ]; then echo yes; else echo no; fi", 30)
+                }
             }.getOrDefault("no")
             if (!found.contains("yes")) {
                 agStatus = "no_install"
                 return@launch
             }
-            withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
+            agCliLock.withLock { withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } } }
             val st = runCatching {
-                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --status >/tmp/ag-status.log 2>&1 && echo __ok || echo __no; head -c 400 /tmp/ag-status.log", 90)
+                agCliLock.withLock {
+                    runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --status >/tmp/ag-status.log 2>&1 && echo __ok || echo __no; head -c 400 /tmp/ag-status.log", 90)
+                }
             }.getOrDefault("__no")
             if (st.contains("__ok")) {
                 val wasOut = agStatus == "no_login"
                 agStatus = "ok"; agStatusNote = ""
-                if (wasOut || agUsageLoadedAt == 0L) {
+                // Смена аккаунта: старые лимиты убираем. При обычной проверке показанные
+                // цифры и ошибку не сбрасываем — плашка не должна мигать и пропадать.
+                if (wasOut) {
                     resetAgUsage()
                     if (antigravityMode) ensureAgUsage(0L)
+                } else if (antigravityMode && agUsageLoadedAt == 0L && !agUsageBusy) {
+                    ensureAgUsage(0L)
                 }
             } else {
                 val note = st.replace("__ok", "").replace("__no", "").trim()
@@ -5231,12 +5290,14 @@ class ChatController(
      * с `agy --version`. Ошибки сети тихо пропускаем.
      */
     fun checkAgVersion(force: Boolean = false) {
-        if (!linuxActive) return
+        if (!linuxActive || running) return
         val day = (System.currentTimeMillis() / 86_400_000L).toString()
         if (!force && settingsStore.rawGet("agVersionDay") == day) return
         scope.launch {
             val raw = runCatching {
-                runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version 2>&1 | head -n 1", 60)
+                agCliLock.withLock {
+                    runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --version 2>&1 | head -n 1", 60)
+                }
             }.getOrDefault("")
             val installed = AntigravityCli.parseVersion(raw)
             val man = withContext(Dispatchers.IO) { httpGet(AntigravityCli.MANIFEST_URL) }.orEmpty()
@@ -7673,7 +7734,7 @@ class ChatController(
             var totalOut = 0
             var totalCtx = 0
             try {
-                withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
+                agCliLock.withLock { withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } } }
                 // Ограничения Gradle для телефона (без демонов, 2 сборщика, 1,5 ГБ памяти)
                 // пишем один раз за запуск приложения: меньше RAM, тепла и места на кэш.
                 if (!gradleLimitsTuned) {
@@ -7716,6 +7777,11 @@ class ChatController(
                 var timeoutMsg: String? = null
                 var flags = AntigravityCli.RUN_FLAGS + modeFlag + sandboxFlag + agentFlag + settingsFlag
                 var attempt = 0
+                var authRetried = false
+                // Один agy за раз: пока идёт запрос, служебные команды agy не запускаются.
+                // Параллельный запуск ломает обновление входа («timed out waiting for authentication»).
+                agCliLock.lock()
+                try {
                 while (true) {
                     raw.setLength(0); shown.setLength(0); plain = StringBuilder()
                     answer = null; convId = null; evError = null; denied = emptyList(); code = -1; timeoutMsg = null
@@ -7978,31 +8044,45 @@ class ChatController(
                     } else {
                         code = if (waitExit(p, 5)) runCatching { p.exitValue() }.getOrDefault(0) else { p.destroyForcibly(); -1 }
                     }
-                    if (timeoutMsg == null && code != 0 && attempt < 3) {
+                    if (timeoutMsg == null && attempt < 3) {
                         val rawText = raw.toString() + "\n" + evError.orEmpty()
-                        // Модели нет в этом agy или она не подходит аккаунту: сбрасываем выбор
-                        // в чате и повторяем запрос без --model (модель по умолчанию).
-                        if (modelFlag.isNotEmpty() && AntigravityCli.unknownModel(rawText)) {
-                            modelDropped = agModel ?: modelSlug.orEmpty()
-                            modelFlag = ""
-                            withContext(Dispatchers.Main) {
-                                agModel = null
-                                persist()
-                            }
-                            AppLog.log("AGY", "модель ${modelDropped.ifEmpty { "?" }} не найдена в agy — повтор на модели по умолчанию")
+                        // agy не принял сохранённый вход: один повтор после паузы — сессия могла обновиться.
+                        if (!authRetried && AntigravityCli.authTimedOutHint(rawText) != null) {
+                            authRetried = true
                             attempt++
+                            AppLog.log("AGY", "agy не принял сохранённый вход — повторяю запрос")
                             runCatching { p.destroyForcibly() }
+                            delay(1500)
                             continue
                         }
-                        val nextFlags = AntigravityCli.nextRunFlags(flags, rawText)
-                        if (nextFlags != flags) {
-                            attempt++
-                            flags = nextFlags
-                            runCatching { p.destroyForcibly() }
-                            continue
+                        if (code != 0) {
+                            // Модели нет в этом agy или она не подходит аккаунту: сбрасываем выбор
+                            // в чате и повторяем запрос без --model (модель по умолчанию).
+                            if (modelFlag.isNotEmpty() && AntigravityCli.unknownModel(rawText)) {
+                                modelDropped = agModel ?: modelSlug.orEmpty()
+                                modelFlag = ""
+                                withContext(Dispatchers.Main) {
+                                    agModel = null
+                                    persist()
+                                }
+                                AppLog.log("AGY", "модель ${modelDropped.ifEmpty { "?" }} не найдена в agy — повтор на модели по умолчанию")
+                                attempt++
+                                runCatching { p.destroyForcibly() }
+                                continue
+                            }
+                            val nextFlags = AntigravityCli.nextRunFlags(flags, rawText)
+                            if (nextFlags != flags) {
+                                attempt++
+                                flags = nextFlags
+                                runCatching { p.destroyForcibly() }
+                                continue
+                            }
                         }
                     }
                     break
+                }
+                } finally {
+                    agCliLock.unlock()
                 }
                 // Финальный ответ: response из result, иначе уже полученный текст шагов, иначе
                 // строки не из JSON (если код 0 и ошибок нет). Раньше пустой response считался
