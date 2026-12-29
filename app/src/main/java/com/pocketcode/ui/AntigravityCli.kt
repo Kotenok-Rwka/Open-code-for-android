@@ -231,6 +231,39 @@ echo "старый agy возвращён после прерванного об
             .any { s.contains(it) }
     }
 
+    /**
+     * agy не знает выбранную модель: она устарела (была в старой версии agy или в другом аккаунте)
+     * либо недоступна этому аккаунту. Ошибка agy: «invalid model selection … is not recognized as
+     * a known model or custom model in settings».
+     */
+    fun unknownModel(raw: String): Boolean {
+        val s = raw.lowercase()
+        return s.contains("invalid model selection") || s.contains("is not recognized as a known model") ||
+            s.contains("not recognized as a known model") || s.contains("unknown model") ||
+            s.contains("model not found")
+    }
+
+    /** Объяснение ошибки «модель не найдена в agy» или null, если это другая ошибка. */
+    fun unknownModelHint(raw: String, model: String = ""): String? {
+        if (!unknownModel(raw)) return null
+        val m = model.trim()
+        return "agy не знает модель" + (if (m.isNotEmpty()) " «$m»" else "") +
+            ": её нет в списке `agy models` для этого аккаунта или её убрали из новой версии agy. " +
+            "PocketCode сбрасывает выбор на модель по умолчанию и повторяет запрос без --model. " +
+            "Выбери доступную модель в списке (кнопка с моделью в чате) или оставь «модель по умолчанию»."
+    }
+
+    /** Вход в Antigravity не завершён: agy не дождался подтверждения (`timed out waiting for authentication`). */
+    fun authTimedOutHint(raw: String): String? {
+        val s = raw.lowercase()
+        val hit = s.contains("timed out waiting for authentication") || s.contains("authentication timed out") ||
+            s.contains("login timed out")
+        if (!hit) return null
+        return "Вход в Antigravity не завершён: agy не дождался подтверждения входа. " +
+            "Нажми в Терминале «Antigravity: войти», открой ссылку и введи код подтверждения. " +
+            "Если ссылка уже не работает — нажми «Antigravity: войти» ещё раз. Нужен VPN в поддерживаемой стране."
+    }
+
     /** Убирает один флаг и его значение из строки флагов. */
     private fun dropFlag(current: String, name: String): String {
         val tokens = current.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }

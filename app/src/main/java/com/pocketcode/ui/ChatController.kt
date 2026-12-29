@@ -4798,9 +4798,19 @@ class ChatController(
                 runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy models 2>&1", 90)
             }.getOrDefault("")
             agModelList = AntigravityCli.parseModels(raw)
-            agModelsNote = if (agModelList.isEmpty()) {
-                raw.lines().firstOrNull { it.isNotBlank() }?.trim()?.take(300).orEmpty()
-            } else ""
+            // Модель, сохранённая в чате раньше, могла исчезнуть из agy (другая версия или аккаунт):
+            // сбрасываем её на модель по умолчанию, иначе agy отвечает «invalid model selection».
+            val cur = agModel
+            val stale = cur != null && agModelList.isNotEmpty() && agModelList.none { it.id == cur }
+            if (stale) {
+                agModel = null
+                persist()
+            }
+            agModelsNote = when {
+                stale -> "Модель «$cur» не найдена в agy для этого аккаунта — сброшена на модель по умолчанию."
+                agModelList.isEmpty() -> raw.lines().firstOrNull { it.isNotBlank() }?.trim()?.take(300).orEmpty()
+                else -> ""
+            }
             agModelsBusy = false
         }
     }
@@ -4938,9 +4948,11 @@ class ChatController(
         if (agMcpBusy || !linuxActive) return
         agMcpBusy = true
         scope.launch {
-            agMcpText = runCatching {
+            val raw = runCatching {
                 runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy mcp list 2>&1 | head -c 1200", 60)
             }.getOrDefault("не удалось запустить agy mcp list").trim().ifBlank { "MCP-серверы не настроены. Добавить: agy mcp add <имя> <команда>" }
+            val authHint = AntigravityCli.authTimedOutHint(raw)
+            agMcpText = if (authHint != null) raw + "\n\n" + authHint else raw
             agMcpBusy = false
         }
     }
@@ -4981,8 +4993,10 @@ class ChatController(
             if (gen != agUsageGen) return@launch
             agUsageText = out?.trim().orEmpty()
             val groups = AntigravityUsage.parse(agUsageText)
+            val authHint = AntigravityCli.authTimedOutHint(agUsageText)
             when {
                 out == null -> agUsageError = "не удалось запустить agy usage"
+                authHint != null -> agUsageError = authHint
                 groups.isEmpty() -> agUsageText = agUsageText.ifBlank { "agy ничего не ответил про лимиты (нужна версия 1.5.22 или новее)." }
             }
             agUsageGroups = groups
@@ -5115,7 +5129,8 @@ class ChatController(
                     agStatus = "unknown"
                 } else {
                     agStatus = "no_login"
-                    agStatusNote = note.take(300)
+                    val authHint = AntigravityCli.authTimedOutHint(note)
+                    agStatusNote = (if (authHint != null) note + "\n\n" + authHint else note).take(600)
                 }
             }
         }
@@ -7618,8 +7633,7 @@ class ChatController(
         val resume = agConversationId?.filter { it.isLetterOrDigit() || it == '-' }?.takeIf { it.isNotEmpty() }
             ?.let { "--conversation " + it + " " } ?: ""
         // Модель из списка `agy models`; без выбора agy берёт модель по умолчанию.
-        val model = agModel?.filter { it.isLetterOrDigit() || it in "-_./:" }?.takeIf { it.isNotEmpty() }
-            ?.let { "--model " + it + " " } ?: ""
+        val modelSlug = agModel?.filter { it.isLetterOrDigit() || it in "-_./:" }?.takeIf { it.isNotEmpty() }
         // Доп. настройки Antigravity: режим, песочница, свой агент, прямой Gemini API,
         // роли оркестратора и прочие сессионные ключи settings agy через --settings.
         val modeFlag = agMode.takeIf { it in AntigravityCli.MODES }?.let { "--mode $it " } ?: ""
@@ -7679,8 +7693,11 @@ class ChatController(
                 val q = "'" + runPrompt.replace("'", "'\\''") + "'"
                 // Инструменты agy в headless-режиме по умолчанию отклоняются, и агент может ходить по кругу.
                 // Поэтому включаем авто-разрешение и предел времени; старый agy без этих флагов — повтор без них.
+                // Модель можно сбросить на лету, если agy её не знает (повтор без --model).
+                var modelFlag = modelSlug?.let { "--model " + it + " " } ?: ""
+                var modelDropped = ""
                 fun agCommand(flags: String): String =
-                    geminiEnv + proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + model + resume + "-p " + q
+                    geminiEnv + proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + modelFlag + resume + "-p " + q
                 val agHome = File(linuxEnv.rootfs, "root")
                 var buildLine = ""
                 var buildPct = 0
@@ -7961,8 +7978,23 @@ class ChatController(
                     } else {
                         code = if (waitExit(p, 5)) runCatching { p.exitValue() }.getOrDefault(0) else { p.destroyForcibly(); -1 }
                     }
-                    if (timeoutMsg == null && code != 0 && flags.isNotEmpty() && attempt < 3) {
-                        val nextFlags = AntigravityCli.nextRunFlags(flags, raw.toString())
+                    if (timeoutMsg == null && code != 0 && attempt < 3) {
+                        val rawText = raw.toString() + "\n" + evError.orEmpty()
+                        // Модели нет в этом agy или она не подходит аккаунту: сбрасываем выбор
+                        // в чате и повторяем запрос без --model (модель по умолчанию).
+                        if (modelFlag.isNotEmpty() && AntigravityCli.unknownModel(rawText)) {
+                            modelDropped = agModel ?: modelSlug.orEmpty()
+                            modelFlag = ""
+                            withContext(Dispatchers.Main) {
+                                agModel = null
+                                persist()
+                            }
+                            AppLog.log("AGY", "модель ${modelDropped.ifEmpty { "?" }} не найдена в agy — повтор на модели по умолчанию")
+                            attempt++
+                            runCatching { p.destroyForcibly() }
+                            continue
+                        }
+                        val nextFlags = AntigravityCli.nextRunFlags(flags, rawText)
                         if (nextFlags != flags) {
                             attempt++
                             flags = nextFlags
@@ -8028,6 +8060,8 @@ class ChatController(
                     val imm = AntigravityCli.immHint(allErr)
                     val printTo = AntigravityCli.printTimeoutHint(allErr)
                     val limit = AntigravityCli.thirdPartyLimitHint(allErr)
+                    val modelErr = AntigravityCli.unknownModelHint(allErr, modelDropped.ifEmpty { agModel.orEmpty() })
+                    val authErr = AntigravityCli.authTimedOutHint(allErr)
                     var verifyLink = ""
                     if (verify != null) {
                         verifyLink = AntigravityCli.validationUrl(allErr)
@@ -8078,6 +8112,10 @@ class ChatController(
                                 stepNote + "\n\nВывод:\n" + shownErr
                             limit != null -> "Antigravity: лимит на модели Claude и GPT исчерпан.\n\n" + limit +
                                 stepNote + "\n\nВывод agy:\n" + shownErr
+                            modelErr != null -> "Antigravity: выбранной модели нет в agy.\n\n" + modelErr +
+                                stepNote + "\n\nВывод agy:\n" + shownErr
+                            authErr != null -> "Antigravity: вход не завершён.\n\n" + authErr +
+                                stepNote + "\n\nВывод agy:\n" + shownErr
                             else -> (if (code == 0) "Antigravity завершил запрос без ответа." else "Antigravity завершился с кодом $code.") +
                                 stepNote + "\n\n💡 Проверь по порядку: " +
                                 "1) VPN включён, страна выхода поддерживается Google; " +
@@ -8088,8 +8126,14 @@ class ChatController(
                         }) + (if (lostConv) "\n\nБеседа на стороне Antigravity не найдена: следующий запрос начнёт новую." else "")
                     }
                     items += UiItem.Error(text)
-                } else if (at >= 0 && at < items.size) {
-                    items[at] = UiItem.Assistant(Secrets.mask(body), System.currentTimeMillis())
+                } else {
+                    if (at >= 0 && at < items.size) {
+                        items[at] = UiItem.Assistant(Secrets.mask(body), System.currentTimeMillis())
+                    }
+                    if (modelDropped.isNotEmpty()) {
+                        items += UiItem.Notice("Модель «$modelDropped» не найдена в agy для этого аккаунта — запрос выполнен на модели по умолчанию. Выбери другую модель в списке, если нужна.")
+                        persist()
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // «Стоп»: процесс уже убивается в finally, а заглушку «⏳ думает…» помечаем остановленной.

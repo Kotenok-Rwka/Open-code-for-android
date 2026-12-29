@@ -469,6 +469,21 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun detectsUnknownModelAndAuthTimeoutErrors() {
+        // Реальный случай со скриншота: сохранённая модель пропала из agy после смены аккаунта.
+        val err = "invalid model selection (--model \"gemini-pro-orchestrator-neon\" --effort \"\"): " +
+            "model gemini-pro-orchestrator-neon is not recognized as a known model or custom model in settings"
+        assertTrue(AntigravityCli.unknownModel(err))
+        assertTrue(AntigravityCli.unknownModelHint(err, "gemini-pro-orchestrator-neon")!!.contains("gemini-pro-orchestrator-neon"))
+        assertFalse(AntigravityCli.unknownModel("PERMISSION_DENIED (code 403) reason: UNSUPPORTED_LOCATION"))
+        assertNull(AntigravityCli.unknownModelHint("network error", "x"))
+        // Истёкший вход: agy не дождался подтверждения.
+        val auth = AntigravityCli.authTimedOutHint("Error: timed out waiting for authentication")
+        assertTrue(auth != null && auth.contains("Antigravity: войти"))
+        assertNull(AntigravityCli.authTimedOutHint("invalid model selection"))
+    }
+
+    @Test
     fun detectsVideoTasksAndExplainsFfmpegFrames() {
         assertTrue(AntigravityCli.isVideoTask("Посмотри SVID_20261227_170343_1.mp4 и скажи, что там"))
         assertTrue(AntigravityCli.isVideoTask("Прочитай видео из папки скрины"))
