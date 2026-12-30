@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.pocketcode.ui.AppIcons
 import kotlinx.coroutines.launch
 
-/** Режим «Видео»: выбрать ролик, вырезать паузы, добавить субтитры, сохранить или отправить. */
+/** Режим «Видео и мультики → Монтаж»: выбрать ролик, вырезать паузы, добавить субтитры, сохранить или отправить. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoScreen(v: VideoPipeline, onBack: () -> Unit, onOpenLinux: () -> Unit, onAsk: (String) -> Unit = {}, gen: VideoGenerator? = null, embedded: Boolean = false) {

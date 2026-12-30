@@ -45,6 +45,11 @@ object AntigravityCli {
     /** После какого входа (токенов за шаг) прошлая беседа считается слишком большой: новую начинаем сами. */
     const val CONTEXT_RESET_TOKENS = 250_000
 
+    /** Подсказка для agy, когда включён мост pcroot: телефон и его shell доступны через приложение. */
+    val PHONE_HINT = """
+        Доступ к этому телефону: в Linux есть команда `pcroot 'команда'` — она выполняет команду на самом Android (как `adb shell`: getprop, dumpsys, logcat -d, settings get, pm list packages). Пользователь подтверждает каждый раз в приложении; команда идёт от root (Magisk su) или через Shizuku (shell/root), если root нет. Ответ `PENDING <id>` значит, что пользователь ещё решает: подожди и вызови `pcroot --wait <id>`, не повторяй команду. Ответ `Отказано` — запрет, не обходи его. Для других Android-устройств по Wi-Fi в Linux есть обычный `adb`.
+    """.trimIndent()
+
     /** Порог молчания agy в минутах: 0 — без предела (остановит только «Стоп»). */
     val IDLE_CHOICES = listOf(30, 60, 120, 480, 0)
     fun idleLabel(min: Int): String = when {

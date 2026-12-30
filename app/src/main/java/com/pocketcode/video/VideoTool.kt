@@ -10,7 +10,7 @@ import com.pocketcode.tools.str
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Монтаж видео для агента: те же операции, что и на экране «Видео».
+ * Монтаж видео для агента: те же операции, что и на экране «Видео и мультики».
  * Работает с файлами в папке проекта, ffmpeg ставится сам.
  */
 class VideoTool(private val pipeline: VideoPipeline) : Tool {
@@ -57,12 +57,12 @@ private fun JsonObject.cleanPath(): String {
 
 private fun JsonObject.number(key: String): Double? = this[key]?.toString()?.trim('"')?.toDoubleOrNull()
 
-/** Распознать речь в видео и вернуть текст с отметками времени (ключ распознавания задаёт пользователь на экране «Видео»). */
+/** Распознать речь в видео и вернуть текст с отметками времени (ключ распознавания задаёт пользователь на экране «Видео и мультики»). */
 class VideoTranscribeTool(private val pipeline: VideoPipeline) : Tool {
     override val name = "video_transcribe"
     override val description =
         "Распознать речь в видео из папки проекта и вернуть текст с отметками времени. Заодно сохраняет рядом файлы .txt и .srt. " +
-            "Нужны среда Linux и ключ распознавания речи в разделе «Видео» (например бесплатный Groq)."
+            "Нужны среда Linux и ключ распознавания речи в разделе «Видео и мультики» (например бесплатный Groq)."
     override val schema = objSchema(
         Prop("path", "string", "Путь к видео относительно папки проекта"),
         Prop("language", "string", "Код языка речи (ru, en…); пусто — определить автоматически", required = false),
@@ -85,7 +85,7 @@ class VideoSubtitlesTool(private val pipeline: VideoPipeline) : Tool {
     override val name = "video_subtitles"
     override val description =
         "Добавить субтитры в видео из папки проекта: распознаёт речь и вшивает текст. Можно сразу вырезать паузы (cut_pauses=true). " +
-            "Результат сохраняется рядом как *_sub.mp4 (или *_cut_sub.mp4) и файл .srt, оригинал не меняется. Нужны среда Linux и ключ распознавания в разделе «Видео»."
+            "Результат сохраняется рядом как *_sub.mp4 (или *_cut_sub.mp4) и файл .srt, оригинал не меняется. Нужны среда Linux и ключ распознавания в разделе «Видео и мультики»."
     override val schema = objSchema(
         Prop("path", "string", "Путь к видео относительно папки проекта"),
         Prop("style", "string", "Стиль: classic (белый текст), box (на плашке), karaoke (слово закрашивается), pop (по 2–3 слова, выскакивают), big (по одному слову во весь экран), neon (светящийся), comic (комикс). По умолчанию classic", required = false),
@@ -153,11 +153,11 @@ class VideoCutRangesTool(private val pipeline: VideoPipeline) : Tool {
     }
 }
 
-/** Создать видео нейросетью по ключу пользователя (сервис и модель выбраны на экране «Видео»). Стоит денег, поэтому всегда с подтверждением. */
+/** Создать видео нейросетью по ключу пользователя (сервис и модель выбраны на экране «Видео и мультики»). Стоит денег, поэтому всегда с подтверждением. */
 class VideoGenerateTool(private val gen: VideoGenerator) : Tool {
     override val name = "video_generate"
     override val description =
-        "Создать новое видео нейросетью по текстовому описанию через сервис, ключ которого пользователь ввёл на экране «Видео» (fal.ai, Replicate или Google Gemini). " +
+        "Создать новое видео нейросетью по текстовому описанию через сервис, ключ которого пользователь ввёл на экране «Видео и мультики» (fal.ai, Replicate или Google Gemini). " +
             "Это платная операция у сервиса, занимает 1–5 минут. Результат сохраняется в проект как video/gen_*.mp4, потом его можно монтировать другими инструментами. " +
             "Описание лучше писать подробно: кто или что в кадре, действие, движение камеры, свет, стиль."
     override val schema = objSchema(
@@ -180,7 +180,7 @@ class VideoGenerateTool(private val gen: VideoGenerator) : Tool {
             audio = input.bool("audio") != false,
         )
         val rel = gen.generate(req)
-        return "Видео создано: $rel (${gen.preset.label}). Его можно открыть на экране «Видео» или смонтировать инструментами video_*."
+        return "Видео создано: $rel (${gen.preset.label}). Его можно открыть на экране «Видео и мультики» или смонтировать инструментами video_*."
     }
 }
 

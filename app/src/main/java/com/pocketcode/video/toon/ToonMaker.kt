@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.pocketcode.video.GenRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -438,11 +439,8 @@ class ToonMaker(
             val name = "toon_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
             val out = File(dir, name)
             enc.mux(vTmp, if (hasAudio) aTmp else null, out)
-            // каптион для TikTok рядом с файлом: заголовок + хук + хэштеги
-            runCatching {
-                val cap = ToonCaption.caption(sc.title, ToonPlanner.hook(sc.lines.firstOrNull()?.sub ?: ""), scene.name)
-                File(dir, name.removeSuffix(".mp4") + ".txt").writeText(cap, Charsets.UTF_8)
-            }
+            // субтитры и каптион для TikTok рядом с файлом: их можно включить в плеере или вшить позже
+            writeExtras(dir, name, sc, plan)
             vTmp.delete(); aTmp.delete()
             progress = 1f
             return "video/$name"
@@ -472,7 +470,7 @@ class ToonMaker(
             val aspect = if ("9:16" in preset.aspects || preset.aspects.isEmpty()) "9:16" else preset.aspects.first()
             val dur = ToonAi.pickDuration(s.seconds, preset)
             val rel = gen.generate(
-                com.pocketcode.video.GenRequest(
+                GenRequest(
                     prompt = prompt,
                     aspect = aspect,
                     duration = dur,
@@ -499,15 +497,21 @@ class ToonMaker(
         val name = "toon_ai_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
         val out = File(dir, name)
         enc.mux(vTmp, if (hasAudio) aTmp else null, out)
-        runCatching {
-            val subs = plan.clips.flatMap { c -> ToonSubs.timed(ToonSubs.chunks(c.line.sub), c.start, c.end) }
-            if (subs.isNotEmpty()) File(dir, name.removeSuffix(".mp4") + ".srt").writeText(ToonAi.srt(subs), Charsets.UTF_8)
-            val cap = ToonCaption.caption(sc.title, ToonPlanner.hook(sc.lines.firstOrNull()?.sub ?: ""), (sc.scene ?: ToonScene.CITY).name)
-            File(dir, name.removeSuffix(".mp4") + ".txt").writeText(cap, Charsets.UTF_8)
-        }
+        writeExtras(dir, name, sc, plan)
         runCatching { vTmp.delete(); aTmp.delete() }
         // Сцены, нарисованные нейросетью, оставляем в video/: они оплачены и пригодятся для монтажа.
         progress = 1f
         return "video/$name"
+    }
+
+    /** Кладёт рядом с роликом .srt с субтитрами и .txt с каптионом для TikTok. */
+    private fun writeExtras(dir: File, name: String, sc: ToonScript, plan: ToonPlan) {
+        runCatching {
+            val base = name.removeSuffix(".mp4")
+            val subs = plan.clips.flatMap { c -> ToonSubs.timed(ToonSubs.chunks(c.line.sub), c.start, c.end) }
+            if (subs.isNotEmpty()) File(dir, "$base.srt").writeText(ToonAi.srt(subs), Charsets.UTF_8)
+            val cap = ToonCaption.caption(sc.title, ToonPlanner.hook(sc.lines.firstOrNull()?.sub ?: ""), (sc.scene ?: ToonScene.CITY).name)
+            File(dir, "$base.txt").writeText(cap, Charsets.UTF_8)
+        }
     }
 }

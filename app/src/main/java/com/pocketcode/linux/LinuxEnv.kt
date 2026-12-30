@@ -102,13 +102,13 @@ esac
 
 private const val AGENTS_MD = """# PocketCode: как выйти на сам Android
 
-Ты работаешь внутри Linux-песочницы (proot) в приложении PocketCode на телефоне. Это НЕ Android: здесь нет /system, dumpsys, su, adb, а uid=0 фиктивный. Напрямую системные данные телефона отсюда не прочитать.
+Ты работаешь внутри Linux-песочницы (proot) в приложении PocketCode на телефоне. Это НЕ Android: здесь нет /system, dumpsys, su, а uid=0 фиктивный. Напрямую системные данные телефона отсюда не прочитать.
 
-Чтобы выполнить команду на самом телефоне (например `dumpsys audio`, `getprop`, `logcat -d`, `settings get`), используй:
+Чтобы выполнить команду на самом телефоне (как `adb shell`: `dumpsys audio`, `getprop`, `logcat -d`, `settings get`, `pm list packages`), используй:
 
     pcroot 'команда'
 
-Команда уходит в приложение. Пользователь видит её в окне подтверждения и сам решает, выполнять ли её от root (Magisk su). Вывод вернётся как обычный вывод команды.
+Команда уходит в приложение. Пользователь видит её в окне подтверждения и сам решает, выполнять ли её. Выполняется от root (Magisk su), а если root нет — через Shizuku (shell или root). Вывод вернётся как обычный вывод команды.
 
 Правила:
 1. Сначала только диагностика и чтение. Одна команда за раз, коротко объясни пользователю, зачем она.
@@ -116,6 +116,7 @@ private const val AGENTS_MD = """# PocketCode: как выйти на сам And
 3. Ответ, начинающийся с `Отказано`, значит запрет: не обходи его, предложи другой путь.
 4. Команды, которые меняют систему (settings put, setprop, pm disable, rm, kill), сначала опиши в чате: что сделает и чем рискует. Выполняй только после согласия пользователя.
 5. Для работы с файлами проекта (/work) root не нужен.
+6. Для других Android-устройств по Wi-Fi в Linux есть обычный `adb` (команда есть, если пользователь поставил его в «Устройствах»). Для этого же телефона без root используй `pcroot`: он работает через Shizuku.
 """
 
 class LinuxEnv(private val context: Context) {
@@ -383,10 +384,20 @@ class LinuxEnv(private val context: Context) {
         script.writeText(PCROOT.replace('§', '$'))
         script.setReadable(true, false); script.setWritable(true, true); script.setExecutable(true, false)
         File(rootfs, "tmp/pcbridge").mkdirs()
-        val cfg = File(rootfs, "root/.config/opencode").apply { mkdirs() }
-        val md = File(cfg, "AGENTS.md")
+        // Один и тот же текст читают OpenCode (AGENTS.md) и Antigravity CLI (GEMINI.md / AGENTS.md).
         val text = (if (enabled) AGENTS_MD else "") + (if (extra.isNotBlank()) "\n" + extra else "")
-        if (text.isBlank()) md.delete() else md.writeText(text)
+        val targets = listOf(
+            "root/.config/opencode/AGENTS.md",
+            "root/.gemini/GEMINI.md",
+            "root/.gemini/antigravity-cli/AGENTS.md",
+        )
+        for (rel in targets) {
+            val md = File(rootfs, rel)
+            if (text.isBlank()) md.delete() else {
+                md.parentFile?.mkdirs()
+                md.writeText(text)
+            }
+        }
     }
 
     /** Прописывает автора коммитов и токен GitHub для настоящего git внутри Linux. */

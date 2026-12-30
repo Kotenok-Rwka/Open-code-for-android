@@ -7674,8 +7674,10 @@ class ChatController(
             }
         }
         val photoNote = PhotoAttach.agyNote(photoNames)
+        // Мост к Android включён: говорим agy, как выполнить команду на телефоне (pcroot, root или Shizuku).
+        val phoneNote = if (hostMode == "ask") "\n\n" + AntigravityCli.PHONE_HINT else ""
         val fullPrompt = prompt.ifBlank { if (photoNames.isNotEmpty()) "Посмотри приложенное фото и опиши, что на нём." else prompt } +
-            (if (photoNote.isNotEmpty()) "\n\n" + photoNote else "")
+            (if (photoNote.isNotEmpty()) "\n\n" + photoNote else "") + phoneNote
         val videoTask = AntigravityCli.isVideoTask(prompt)
         beginStats()
         items += UiItem.User(prompt, images.size, System.currentTimeMillis())
@@ -8909,7 +8911,7 @@ class ChatController(
         if (videoHolds == 0 && !running) stopService()
     }
 
-    /** Режим «Видео»: монтаж через ffmpeg в среде Linux. */
+    /** Режим «Видео и мультики → Монтаж»: монтаж через ffmpeg в среде Linux. */
     val video: VideoPipeline by lazy {
         VideoPipeline(
             app = app,
@@ -8938,7 +8940,7 @@ class ChatController(
         )
     }
 
-    /** Режим «Мультики для TikTok»: герои рисуются кодом, озвучка системная или по ключу. */
+    /** Режим «Видео и мультики → Мультик»: герои рисуются кодом, озвучка системная или по ключу. */
     val toon: com.pocketcode.video.toon.ToonMaker by lazy {
         com.pocketcode.video.toon.ToonMaker(
             app = app,

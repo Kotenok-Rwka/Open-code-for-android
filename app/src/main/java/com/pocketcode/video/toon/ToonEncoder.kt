@@ -215,7 +215,11 @@ class ToonEncoder(
         try {
             val vt = firstTrack(vx, "video/") ?: throw IllegalStateException("В видеофайле нет дорожки")
             vx.selectTrack(vt)
-            val vTrack = muxer.addTrack(vx.getTrackFormat(vt))
+            val vFormat = vx.getTrackFormat(vt)
+            val vTrack = muxer.addTrack(vFormat)
+            // Поворот из склеенного видео переносим в итоговый файл: без него вертикальные сцены
+            // с поворотом 90° проигрываются боком.
+            rotation(vFormat)?.let { if (it != 0) muxer.setOrientationHint(it) }
             var aTrack = -1
             if (ax != null) {
                 val at = firstTrack(ax, "audio/")
@@ -240,7 +244,8 @@ class ToonEncoder(
                     // дорожка кончилась раньше времени: пропускаем её дальше
                     if (useVideo) break else { src.advance(); continue }
                 }
-                info.set(0, size, src.sampleTime, src.sampleFlags)
+                val flags = if (src.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                info.set(0, size, src.sampleTime, flags)
                 muxer.writeSampleData(if (useVideo) vTrack else aTrack, buf, info)
                 src.advance()
             }
@@ -251,6 +256,9 @@ class ToonEncoder(
             ax?.release()
         }
     }
+
+    private fun rotation(fmt: MediaFormat): Int? =
+        if (fmt.containsKey(MediaFormat.KEY_ROTATION)) runCatching { fmt.getInteger(MediaFormat.KEY_ROTATION) }.getOrNull() else null
 
     private fun firstTrack(x: MediaExtractor, prefix: String): Int? {
         for (i in 0 until x.trackCount) {
@@ -265,11 +273,15 @@ class ToonEncoder(
  * Каждая сцена обрезается по своей длительности, чтобы картинка совпадала с голосом.
  */
 object ToonVideoJoin {
+    private fun rotOf(fmt: MediaFormat): Int =
+        if (fmt.containsKey(MediaFormat.KEY_ROTATION)) runCatching { fmt.getInteger(MediaFormat.KEY_ROTATION) }.getOrDefault(0) else 0
+
     fun concat(clips: List<File>, segSeconds: List<Double>, out: File) {
         require(clips.isNotEmpty()) { "Нет сцен для склейки" }
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var started = false
         var firstFormat: MediaFormat? = null
+        var firstRot = 0
         val extractors = ArrayList<MediaExtractor>()
         try {
             var videoTrack = -1
@@ -283,11 +295,12 @@ object ToonVideoJoin {
                     ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
                 } ?: throw IllegalStateException("В сцене ${i + 1} нет видео: ${clip.name}")
                 val fmt = ex.getTrackFormat(track)
+                val rot = rotOf(fmt)
                 val first = firstFormat
                 if (first == null) {
                     firstFormat = fmt
+                    firstRot = rot
                     videoTrack = muxer.addTrack(fmt)
-                    val rot = if (fmt.containsKey(MediaFormat.KEY_ROTATION)) runCatching { fmt.getInteger(MediaFormat.KEY_ROTATION) }.getOrDefault(0) else 0
                     if (rot != 0) muxer.setOrientationHint(rot)
                     muxer.start()
                     started = true
@@ -298,14 +311,19 @@ object ToonVideoJoin {
                     val h0 = first.getInteger(MediaFormat.KEY_HEIGHT)
                     val mime = fmt.getString(MediaFormat.KEY_MIME)
                     val mime0 = first.getString(MediaFormat.KEY_MIME)
-                    if (w != w0 || h != h0 || mime != mime0) {
-                        throw IllegalStateException("Сцены получились разного размера ($w×$h вместо $w0×$h0). Нейросеть вернула разный формат: повторите или выберите другую модель.")
+                    // Без перекодирования нельзя смешать кадры разного размера, кодека или поворота.
+                    if (w != w0 || h != h0 || mime != mime0 || rot != firstRot) {
+                        throw IllegalStateException(
+                            "Сцены получились разного формата (${w}×${h}, ${mime ?: "?"}, поворот $rot° вместо ${w0}×${h0}, ${mime0 ?: "?"}, поворот $firstRot°). " +
+                                "Нейросеть вернула разный формат: повторите или выберите другую модель.",
+                        )
                     }
                 }
                 ex.selectTrack(track)
                 val needSec = segSeconds.getOrNull(i) ?: Double.MAX_VALUE
                 val segUs = if (needSec >= Double.MAX_VALUE / 2) Long.MAX_VALUE else (needSec.coerceAtLeast(0.1) * 1_000_000.0).toLong()
                 var firstTs = -1L
+                var written = 0
                 while (true) {
                     val ts = ex.sampleTime
                     if (ts < 0) break
@@ -318,7 +336,11 @@ object ToonVideoJoin {
                     info.set(0, size, offsetUs + rel, if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                     muxer.writeSampleData(videoTrack, buf, info)
                     ex.advance()
+                    written++
                 }
+                if (written == 0) throw IllegalStateException("Сцена ${i + 1} пустая: в файле нет кадров (${clip.name})")
+                // Сдвиг ведём по длине сцены в раскладке, а не по длине файла: голос и субтитры
+                // рассчитаны на сцену целиком. Если сервис вернул файл короче, кадр просто стоит до конца сцены.
                 offsetUs += segUs.coerceAtMost(3_600_000_000L)
             }
         } finally {

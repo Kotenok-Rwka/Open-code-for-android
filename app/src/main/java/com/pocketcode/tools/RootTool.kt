@@ -52,7 +52,7 @@ class RootShell {
 class RootTool(private val ws: Workspace, private val root: RootShell) : Tool {
     override val name = "root"
     override val description =
-        "Выполняет команду от root (su) на ЭТОМ телефоне, вне песочницы приложения: можно читать и менять системные файлы. " +
+        "Выполняет команду от root (su) на ЭТОМ телефоне, вне песочницы приложения: можно читать и менять системные файлы. Если su нет, команда идёт через Shizuku (shell или root). " +
             "Каждый вызов подтверждает пользователь. Используй только когда без root нельзя, не трогай ничего за пределами задачи, " +
             "для работы с файлами проекта root не нужен."
     override val schema = objSchema(

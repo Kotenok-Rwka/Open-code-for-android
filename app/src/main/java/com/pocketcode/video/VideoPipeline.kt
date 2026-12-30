@@ -80,7 +80,7 @@ fun fmtSize(bytes: Long): String = when {
 
 /**
  * Монтаж видео на телефоне: ffmpeg работает внутри среды Linux (Alpine в proot) и ставится одной командой apk.
- * Состояние наблюдаемое, поэтому экран «Видео» просто показывает его, а агент вызывает те же операции через VideoTool.
+ * Состояние наблюдаемое, поэтому экран «Видео и мультики» просто показывает его, а агент вызывает те же операции через VideoTool.
  */
 class VideoPipeline(
     private val app: Application,
@@ -121,7 +121,7 @@ class VideoPipeline(
     var transcriptRel by mutableStateOf<String?>(null)
         private set
 
-    // Настройки распознавания речи (хранятся зашифрованно, редактируются на экране «Видео»)
+    // Настройки распознавания речи (хранятся зашифрованно, редактируются на экране «Видео и мультики»)
     var sttUrl by mutableStateOf(DEFAULT_STT_URL)
         private set
     var sttModel by mutableStateOf(DEFAULT_STT_MODEL)

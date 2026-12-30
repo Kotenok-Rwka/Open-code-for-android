@@ -36,7 +36,10 @@ object ToonAi {
         }
         bounds += plan.total.coerceAtLeast(plan.clips.last().end + 0.4)
         if (bounds.size < 2) return emptyList()
-        val out = ArrayList<ToonAiScene>()
+        // Сначала считаем отрезки, потом склеиваем слишком короткие (< 0.2 с): иначе такой кусок
+        // выпал бы из видео, а голос и субтитры остались бы на всю длину ролика.
+        class Range(var start: Double, var end: Double, val gStart: Int, var gEnd: Int)
+        val ranges = ArrayList<Range>()
         var gStart = 0
         while (gStart < plan.clips.size) {
             var gEnd = gStart
@@ -49,14 +52,26 @@ object ToonAi {
                 if (sceneBreak || dur > maxSec) break
                 gEnd++
             }
-            val start = bounds[gStart]
-            val end = bounds[gEnd + 1]
-            if (end - start >= 0.2) {
-                out += ToonAiScene(out.size, start, end, plan.clips.subList(gStart, gEnd + 1).map { it.line })
-            }
+            ranges += Range(bounds[gStart], bounds[gEnd + 1], gStart, gEnd)
             gStart = gEnd + 1
         }
-        return out
+        val merged = ArrayList<Range>()
+        for (r in ranges) {
+            if (r.end - r.start < 0.2 && merged.isNotEmpty()) {
+                val prev = merged.last()
+                prev.end = r.end
+                prev.gEnd = r.gEnd
+            } else if (r.end - r.start < 0.2 && ranges.size > 1) {
+                // Короткий первый кусок: приклеиваем его к следующему.
+                val next = ranges[ranges.indexOf(r) + 1]
+                next.start = r.start
+            } else {
+                merged += r
+            }
+        }
+        return merged.mapIndexed { i, r ->
+            ToonAiScene(i, r.start, r.end, plan.clips.subList(r.gStart, r.gEnd + 1).map { it.line })
+        }
     }
 
     /** Длительность запроса: ближайшая допустимая у модели не короче нужного, иначе самая длинная. */

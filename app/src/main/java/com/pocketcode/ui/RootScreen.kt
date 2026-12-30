@@ -104,7 +104,7 @@ fun RootScreen(vm: ChatController, onBack: () -> Unit, onToChat: () -> Unit) {
             Option(
                 "Shizuku (без root, любая версия)",
                 "Shizuku — отдельное приложение: запускается через беспроводную отладку или root и даёт команды от имени shell (или root). " +
-                    "PocketCode использует его для root-команды и моста, когда su недоступен. Поддерживаются Shizuku 11+ (API 12.2.0).",
+                    "PocketCode использует его для root-команды и моста, когда su недоступен. Если доступ выдан, команды агентов (OpenCode и Antigravity) через pcroot и инструмент root идут через Shizuku, даже когда root нет. Поддерживаются Shizuku 11+ (API 12.2.0).",
             ) {
                 val shCtx = androidx.compose.ui.platform.LocalContext.current
                 val shStatus by produceState(initialValue = ShizukuShell.statusLine(shCtx)) {
@@ -212,7 +212,7 @@ fun RootScreen(vm: ChatController, onBack: () -> Unit, onToChat: () -> Unit) {
                 }
             }
 
-            Option("4. Мост: агент сам просит команды", "Агент в Linux получает команду pcroot и присылает через неё команды на телефон. Каждая показывается тебе в окне, выполняется только после твоего подтверждения. Самый свободный способ, по умолчанию выключен.") {
+            Option("4. Мост: агент сам просит команды", "Агент в Linux (OpenCode или Antigravity) получает команду pcroot и присылает через неё команды на телефон. Каждая показывается тебе в окне, выполняется только после твоего подтверждения: от root (Magisk) или через Shizuku, если root нет. Самый свободный способ, по умолчанию выключен.") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(if (vm.hostMode == "ask") "Включён: спрашивать каждый раз" else "Выключен")
@@ -320,7 +320,7 @@ fun HostBridgeDialog(vm: ChatController) {
     val note = remember(req.command) { rootNote(req.command) }
     val left = rememberRootCountdown(req.id, rootDelaySeconds(vm.rootDelay, note))
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-    val summary = "Агент OpenCode в Linux-песочнице на моём телефоне просит выполнить на самом Android (root, Magisk) команду:\n\n" + req.command +
+    val summary = "Агент в Linux-песочнице на моём телефоне просит выполнить на самом Android (root или Shizuku) команду:\n\n" + req.command +
         "\n\nБезопасно ли её выполнять? Что она сделает?"
     AlertDialog(
         onDismissRequest = { },
@@ -332,7 +332,7 @@ fun HostBridgeDialog(vm: ChatController) {
                 RootNoteView(note, vm.rootDelay)
                 dangerNote(req.command)?.let { Text("⚠ $it", color = MaterialTheme.colorScheme.error) }
                 Text(
-                    "«От root» выполнит команду через Magisk (root должен быть выдан приложению). dumpsys, getprop, logcat только читают. «Без root» запустит её с правами самого приложения.",
+                    "«От root / Shizuku» выполнит команду через Magisk (root должен быть выдан приложению), а если root нет — через Shizuku (shell или root). dumpsys, getprop, logcat только читают. «Без root» запустит её с правами самого приложения.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 TextButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(summary)) }) { Text("Скопировать описание, чтобы спросить нейросеть") }
@@ -342,7 +342,7 @@ fun HostBridgeDialog(vm: ChatController) {
         confirmButton = {
             Row {
                 TextButton(onClick = { vm.hostAnswer(req, "shell") }, enabled = left == 0) { Text("Без root") }
-                TextButton(onClick = { vm.hostAnswer(req, "root") }, enabled = left == 0) { Text(if (left > 0) "От root ($left)" else "От root") }
+                TextButton(onClick = { vm.hostAnswer(req, "root") }, enabled = left == 0) { Text(if (left > 0) "От root / Shizuku ($left)" else "От root / Shizuku") }
             }
         },
         dismissButton = { TextButton(onClick = { vm.hostAnswer(req, "deny") }) { Text("Отклонить") } },
