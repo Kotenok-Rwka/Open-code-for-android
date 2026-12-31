@@ -1441,7 +1441,6 @@ class ChatController(
         ocSessionId = null
         ocSessionTitle = ""
         agConversationId = null
-        agLastInputTokens = 0
         agContextTokens = 0
         agModel = null
         loadOcProject()
@@ -1818,7 +1817,6 @@ class ChatController(
         currentId = null
         contextUsed = 0
         agConversationId = null
-        agLastInputTokens = 0
         agContextTokens = 0
     }
 
@@ -2292,7 +2290,6 @@ class ChatController(
         agent = null
         currentId = data.id
         agConversationId = data.agConversationId
-        agLastInputTokens = 0
         agContextTokens = 0
         agModel = data.agModel
         updateContextUsage()
@@ -4768,9 +4765,6 @@ class ChatController(
      */
     private var agConversationId by mutableStateOf<String?>(null)
 
-    /** Вход последнего шага Antigravity (токены): по нему решаем, не пора ли начать новую беседу. */
-    private var agLastInputTokens = 0
-
     /** Сколько токенов занимает контекст беседы Antigravity: вход + кэш последнего ответа модели. */
     var agContextTokens by mutableIntStateOf(0)
         private set
@@ -5010,9 +5004,8 @@ class ChatController(
      * весь 5-часовой лимит за один шаг), поэтому начинаем новую беседу и чистим старые id.
      */
     private fun resetAgConversation(notice: String = "") {
-        val hadConv = agConversationId != null || agLastInputTokens > 0 || agContextTokens > 0
+        val hadConv = agConversationId != null || agContextTokens > 0
         agConversationId = null
-        agLastInputTokens = 0
         agContextTokens = 0
         if (hadConv) {
             persist()
@@ -7706,15 +7699,6 @@ class ChatController(
             return
         }
         if (currentId == null) currentId = UUID.randomUUID().toString()
-        // Разросшаяся беседа сжигает лимиты моделей за один запрос: agy на каждом шаге
-        // заново отправляет всю историю. Перевалил порог входа — начинаем новую беседу.
-        if (agConversationId != null && agLastInputTokens >= AntigravityCli.CONTEXT_RESET_TOKENS) {
-            val big = agLastInputTokens
-            agConversationId = null
-            agLastInputTokens = 0
-            agContextTokens = 0
-            items += UiItem.Notice("Контекст беседы Antigravity вырос до ${AntigravityCli.tokens(big)} токенов: каждый шаг снова отправляет их модели и сжигает лимит. Начинаю новую беседу — если нужно, коротко повтори, что уже сделано.")
-        }
         // Фото сохраняем файлами в проект: agy откроет их инструментом чтения по пути из подсказки.
         val photoNames = saveCliPhotos(images)
         if (images.isNotEmpty()) {
@@ -8148,11 +8132,9 @@ class ChatController(
                 ).trim()
                 val totalSec = (System.currentTimeMillis() - runStart) / 1000
                 val totalEl = AntigravityCli.elapsed(totalSec)
-                // Запоминаем контекст последнего шага (вход + кэш): если он огромный, следующий запрос начнёт новую беседу.
-                if (totalCtx > 0) {
-                    agLastInputTokens = totalCtx
-                    agContextTokens = totalCtx
-                }
+                // Запоминаем контекст последнего шага (вход + кэш) только для показа в чате:
+                // длинную беседу Antigravity сжимает сам (чекпойнты), PocketCode её не сбрасывает.
+                if (totalCtx > 0) agContextTokens = totalCtx
                 runStats = "Antigravity · $totalEl" + (if (totalSteps > 0) " · шагов $totalSteps" else "") +
                     (if (totalCtx > 0) " · контекст " + AntigravityCli.tokens(totalCtx) + " ток." +
                         (if (totalOut > 0) " · выход $totalOut" else "")
@@ -8171,7 +8153,6 @@ class ChatController(
                 val lostConv = evError?.contains("not found") == true
                 if (lostConv) {
                     agConversationId = null
-                    agLastInputTokens = 0
                     agContextTokens = 0
                     persist()
                 }
