@@ -79,6 +79,18 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun warnsOnlyWhenInstalledAgyIsOlderThanOverrideSupport() {
+        assertFalse(AntigravityCli.supportsAutoCompactOverride("1.5.14"))
+        assertTrue(AntigravityCli.supportsAutoCompactOverride("1.5.15"))
+        assertTrue(AntigravityCli.supportsAutoCompactOverride("1.5.20"))
+        assertTrue(AntigravityCli.supportsAutoCompactOverride("1.10.0"))
+        assertTrue(AntigravityCli.supportsAutoCompactOverride(""))
+        assertTrue(AntigravityCli.supportsAutoCompactOverride(null))
+        val warn = AntigravityCli.autoCompactOldVersionWarning("1.5.14")
+        assertTrue(warn.contains("1.5.14") && warn.contains("1.5.15"))
+    }
+
+    @Test
     fun explainsThirdPartyLimit() {
         val msg = "5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h57m55s."
         val hint = AntigravityCli.thirdPartyLimitHint(msg)

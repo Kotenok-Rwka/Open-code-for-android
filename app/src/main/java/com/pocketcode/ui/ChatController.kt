@@ -5310,6 +5310,8 @@ class ChatController(
             withContext(Dispatchers.IO) { runCatching { agEnsurePatch(force = true) } }
             agStatus = ""
             agLatest = ""
+            agInstalled = ""
+            settingsStore.rawPut("agInstalled", "")
             settingsStore.rawPut("agVersionDay", "")
         }
     }
@@ -5328,12 +5330,18 @@ class ChatController(
             agPatch()
             agStatus = ""
             agLatest = ""
+            agInstalled = ""
+            settingsStore.rawPut("agInstalled", "")
             settingsStore.rawPut("agVersionDay", "")
         }
     }
 
     /** Доступная версия agy из манифеста Google, если она новее установленной. Пусто — обновлений нет. */
     var agLatest by mutableStateOf("")
+        private set
+
+    /** Версия установленной agy из `agy --version` (пусто — ещё не проверяли). */
+    var agInstalled by mutableStateOf(settingsStore.rawGet("agInstalled") ?: "")
         private set
 
     /**
@@ -5343,7 +5351,7 @@ class ChatController(
     fun checkAgVersion(force: Boolean = false) {
         if (!linuxActive || running) return
         val day = (System.currentTimeMillis() / 86_400_000L).toString()
-        if (!force && settingsStore.rawGet("agVersionDay") == day) return
+        if (!force && settingsStore.rawGet("agVersionDay") == day && agInstalled.isNotBlank()) return
         scope.launch {
             val raw = runCatching {
                 agCliLock.withLock {
@@ -5351,6 +5359,8 @@ class ChatController(
                 }
             }.getOrDefault("")
             val installed = AntigravityCli.parseVersion(raw)
+            agInstalled = installed.orEmpty()
+            settingsStore.rawPut("agInstalled", agInstalled)
             val man = withContext(Dispatchers.IO) { httpGet(AntigravityCli.MANIFEST_URL) }.orEmpty()
             val latest = AntigravityCli.latestVersion(man)
             agLatest = if (AntigravityCli.newerVersion(installed, latest)) latest.orEmpty() else ""

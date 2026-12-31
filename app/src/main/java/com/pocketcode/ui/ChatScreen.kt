@@ -881,6 +881,11 @@ fun ChatScreen(
                                 Switch(checked = vm.agAutoCompact, onCheckedChange = { vm.setAgAutoCompactValue(it) })
                             }
                             Text("Включено — Antigravity сам сворачивает длинную беседу в сводку, когда контекст подходит к пределу. Выключено — сжатие отодвигается до самого предела окна модели (AGY_CLI_AUTO_COMPACT_OVERRIDE=100%); совсем отключить сжатие agy не умеет.", style = MaterialTheme.typography.labelSmall)
+                            if (!vm.agAutoCompact && !AntigravityCli.supportsAutoCompactOverride(vm.agInstalled)) Text(
+                                AntigravityCli.autoCompactOldVersionWarning(vm.agInstalled),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
                             Text("Остановка при молчании agy", style = MaterialTheme.typography.titleSmall)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 AntigravityCli.IDLE_CHOICES.forEach { m ->

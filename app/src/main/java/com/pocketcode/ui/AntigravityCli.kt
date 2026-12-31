@@ -55,9 +55,23 @@ object AntigravityCli {
      */
     const val AUTO_COMPACT_OFF = "100%"
 
+    /** Первая версия agy, где работает переменная AGY_CLI_AUTO_COMPACT_OVERRIDE. */
+    const val AUTO_COMPACT_MIN_VERSION = "1.5.15"
+
     /** Окружение запуска agy для автосжатия: пусто — порог agy по умолчанию, иначе 100%. */
     fun autoCompactEnv(enabled: Boolean): String =
         if (enabled) "" else "export AGY_CLI_AUTO_COMPACT_OVERRIDE=$AUTO_COMPACT_OFF; "
+
+    /**
+     * Работает ли у установленной agy переменная порога сжатия. Если версия неизвестна —
+     * считаем, что работает, и предупреждение не показываем.
+     */
+    fun supportsAutoCompactOverride(installed: String?): Boolean =
+        installed.isNullOrBlank() || !newerVersion(installed, AUTO_COMPACT_MIN_VERSION)
+
+    /** Предупреждение в настройках, когда переключатель выключен, а agy старая. */
+    fun autoCompactOldVersionWarning(installed: String): String =
+        "Установлена agy $installed — она старее $AUTO_COMPACT_MIN_VERSION, поэтому переменная AGY_CLI_AUTO_COMPACT_OVERRIDE не работает. Сжатие всё равно будет работать как обычно. Обнови agy: Терминал → «Обновить Antigravity»."
 
     /** Порог молчания agy в минутах: 0 — без предела (остановит только «Стоп»). */
     val IDLE_CHOICES = listOf(30, 60, 120, 480, 0)
