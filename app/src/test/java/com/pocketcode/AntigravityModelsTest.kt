@@ -72,6 +72,13 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun autoCompactSettingControlsEnv() {
+        assertEquals("", AntigravityCli.autoCompactEnv(true))
+        val off = AntigravityCli.autoCompactEnv(false)
+        assertTrue(off.contains("AGY_CLI_AUTO_COMPACT_OVERRIDE=100%"))
+    }
+
+    @Test
     fun explainsThirdPartyLimit() {
         val msg = "5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h57m55s."
         val hint = AntigravityCli.thirdPartyLimitHint(msg)

@@ -4843,6 +4843,14 @@ class ChatController(
         settingsStore.rawPut("agSandbox", if (v) "1" else "0")
     }
 
+    /** Сжимать контекст беседы Antigravity (чекпойнт): вкл — порог agy по умолчанию, выкл — 100% окна. */
+    var agAutoCompact by mutableStateOf(settingsStore.rawGet("agAutoCompact") != "0")
+        private set
+    fun setAgAutoCompactValue(v: Boolean) {
+        agAutoCompact = v
+        settingsStore.rawPut("agAutoCompact", if (v) "1" else "0")
+    }
+
     /** Модели оркестратора (`orchestrator.planner` / `executor` в settings agy через --settings). */
     var agOrchPlanner by mutableStateOf(settingsStore.rawGet("agOrchPlanner").orEmpty())
         private set
@@ -7749,7 +7757,8 @@ class ChatController(
         )
         val settingsFlag = sessionJson?.let { "--settings '" + it.replace("'", "'\\''") + "' " } ?: ""
         val geminiEnv = if (useGemini) "export GEMINI_API_KEY='" + agGeminiKey.replace("'", "") + "'; " else ""
-        AppLog.log("AGY", "запрос: модель=${agModel ?: "по умолчанию"}, режим=${agMode.ifEmpty { "по умолчанию" }}, песочница=$agSandbox, агент=${agAgent.ifEmpty { "основной" }}, оркестратор=${agOrchPlanner.ifEmpty { "-" }}/${agOrchExecutor.ifEmpty { "-" }}, провайдер=${if (useGemini) "gemini" else "antigravity"}, беседа=${agConversationId ?: "новая"}")
+        val compactEnv = AntigravityCli.autoCompactEnv(agAutoCompact)
+        AppLog.log("AGY", "запрос: модель=${agModel ?: "по умолчанию"}, режим=${agMode.ifEmpty { "по умолчанию" }}, песочница=$agSandbox, автосжатие=$agAutoCompact, агент=${agAgent.ifEmpty { "основной" }}, оркестратор=${agOrchPlanner.ifEmpty { "-" }}/${agOrchExecutor.ifEmpty { "-" }}, провайдер=${if (useGemini) "gemini" else "antigravity"}, беседа=${agConversationId ?: "новая"}")
         val myRun = ++runId
         job = scope.launch {
             var proc: Process? = null
@@ -7794,7 +7803,7 @@ class ChatController(
                 var modelFlag = modelSlug?.let { "--model " + it + " " } ?: ""
                 var modelDropped = ""
                 fun agCommand(flags: String): String =
-                    geminiEnv + proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + modelFlag + resume + "-p " + q
+                    compactEnv + geminiEnv + proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format stream-json " + flags + modelFlag + resume + "-p " + q
                 val agHome = File(linuxEnv.rootfs, "root")
                 var buildLine = ""
                 var buildPct = 0
