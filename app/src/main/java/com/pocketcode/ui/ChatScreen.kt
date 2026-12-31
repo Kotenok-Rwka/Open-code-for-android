@@ -881,7 +881,20 @@ fun ChatScreen(
                                 Switch(checked = vm.agAutoCompact, onCheckedChange = { vm.setAgAutoCompactValue(it) })
                             }
                             Text("Включено — Antigravity сам сворачивает длинную беседу в сводку, когда контекст подходит к пределу. Выключено — сжатие отодвигается до самого предела окна модели (AGY_CLI_AUTO_COMPACT_OVERRIDE=100%); совсем отключить сжатие agy не умеет.", style = MaterialTheme.typography.labelSmall)
-                            if (!vm.agAutoCompact && !AntigravityCli.supportsAutoCompactOverride(vm.agInstalled)) Text(
+                            if (vm.agAutoCompact) {
+                                OutlinedTextField(
+                                    value = vm.agCompactPercent,
+                                    onValueChange = { vm.setAgCompactPercentValue(it) },
+                                    singleLine = true,
+                                    label = { Text("Порог сжатия, % окна модели") },
+                                    placeholder = { Text("пусто — по умолчанию") },
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text("Например, 50 — сжимать беседу, когда контекст заполнит половину окна модели. Пусто — порог agy по умолчанию. Нужна agy 1.5.15 или новее.", style = MaterialTheme.typography.labelSmall)
+                            }
+                            val compactOverrides = !vm.agAutoCompact || AntigravityCli.compactThresholdPercent(vm.agCompactPercent) != null
+                            if (compactOverrides && !AntigravityCli.supportsAutoCompactOverride(vm.agInstalled)) Text(
                                 AntigravityCli.autoCompactOldVersionWarning(vm.agInstalled),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error,

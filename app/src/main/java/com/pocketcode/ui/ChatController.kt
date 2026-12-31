@@ -4851,6 +4851,15 @@ class ChatController(
         settingsStore.rawPut("agAutoCompact", if (v) "1" else "0")
     }
 
+    /** Порог сжатия контекста в процентах окна модели (1..100); пусто — порог agy по умолчанию. */
+    var agCompactPercent by mutableStateOf(settingsStore.rawGet("agCompactPercent").orEmpty())
+        private set
+    fun setAgCompactPercentValue(v: String) {
+        val n = v.filter { it.isDigit() }.take(3).toIntOrNull()?.takeIf { it in 1..100 } ?: 0
+        agCompactPercent = if (n > 0) n.toString() else ""
+        settingsStore.rawPut("agCompactPercent", agCompactPercent)
+    }
+
     /** Модели оркестратора (`orchestrator.planner` / `executor` в settings agy через --settings). */
     var agOrchPlanner by mutableStateOf(settingsStore.rawGet("agOrchPlanner").orEmpty())
         private set
@@ -7767,8 +7776,10 @@ class ChatController(
         )
         val settingsFlag = sessionJson?.let { "--settings '" + it.replace("'", "'\\''") + "' " } ?: ""
         val geminiEnv = if (useGemini) "export GEMINI_API_KEY='" + agGeminiKey.replace("'", "") + "'; " else ""
-        val compactEnv = AntigravityCli.autoCompactEnv(agAutoCompact)
-        AppLog.log("AGY", "запрос: модель=${agModel ?: "по умолчанию"}, режим=${agMode.ifEmpty { "по умолчанию" }}, песочница=$agSandbox, автосжатие=$agAutoCompact, агент=${agAgent.ifEmpty { "основной" }}, оркестратор=${agOrchPlanner.ifEmpty { "-" }}/${agOrchExecutor.ifEmpty { "-" }}, провайдер=${if (useGemini) "gemini" else "antigravity"}, беседа=${agConversationId ?: "новая"}")
+        val compactEnv = AntigravityCli.autoCompactEnv(agAutoCompact, agCompactPercent)
+        val compactLog = if (!agAutoCompact) "выкл (100%)"
+            else AntigravityCli.compactThresholdPercent(agCompactPercent)?.let { "порог $it%" } ?: "вкл (по умолчанию)"
+        AppLog.log("AGY", "запрос: модель=${agModel ?: "по умолчанию"}, режим=${agMode.ifEmpty { "по умолчанию" }}, песочница=$agSandbox, автосжатие=$compactLog, агент=${agAgent.ifEmpty { "основной" }}, оркестратор=${agOrchPlanner.ifEmpty { "-" }}/${agOrchExecutor.ifEmpty { "-" }}, провайдер=${if (useGemini) "gemini" else "antigravity"}, беседа=${agConversationId ?: "новая"}")
         val myRun = ++runId
         job = scope.launch {
             var proc: Process? = null

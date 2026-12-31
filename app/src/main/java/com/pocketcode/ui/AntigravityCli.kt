@@ -58,9 +58,21 @@ object AntigravityCli {
     /** Первая версия agy, где работает переменная AGY_CLI_AUTO_COMPACT_OVERRIDE. */
     const val AUTO_COMPACT_MIN_VERSION = "1.5.15"
 
-    /** Окружение запуска agy для автосжатия: пусто — порог agy по умолчанию, иначе 100%. */
-    fun autoCompactEnv(enabled: Boolean): String =
-        if (enabled) "" else "export AGY_CLI_AUTO_COMPACT_OVERRIDE=$AUTO_COMPACT_OFF; "
+    /** Порог сжатия в процентах окна модели (1..100) или null, если поле пустое/неверное. */
+    fun compactThresholdPercent(input: String?): Int? {
+        val s = input.orEmpty().trim().removeSuffix("%").trim()
+        if (s.isEmpty() || s.length > 3 || !s.all { it.isDigit() }) return null
+        return s.toIntOrNull()?.takeIf { it in 1..100 }
+    }
+
+    /**
+     * Окружение запуска agy для автосжатия: включено без порога — порог agy по умолчанию;
+     * включено с порогом — этот процент окна модели; выключено — 100%.
+     */
+    fun autoCompactEnv(enabled: Boolean, percent: String? = null): String = when {
+        !enabled -> "export AGY_CLI_AUTO_COMPACT_OVERRIDE=$AUTO_COMPACT_OFF; "
+        else -> compactThresholdPercent(percent)?.let { "export AGY_CLI_AUTO_COMPACT_OVERRIDE=$it%; " }.orEmpty()
+    }
 
     /**
      * Работает ли у установленной agy переменная порога сжатия. Если версия неизвестна —

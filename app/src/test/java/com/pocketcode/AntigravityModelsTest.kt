@@ -76,6 +76,17 @@ class AntigravityModelsTest {
         assertEquals("", AntigravityCli.autoCompactEnv(true))
         val off = AntigravityCli.autoCompactEnv(false)
         assertTrue(off.contains("AGY_CLI_AUTO_COMPACT_OVERRIDE=100%"))
+        assertEquals("", AntigravityCli.autoCompactEnv(true, ""))
+        assertEquals("", AntigravityCli.autoCompactEnv(true, "0"))
+        assertEquals("", AntigravityCli.autoCompactEnv(true, "101"))
+        assertEquals("", AntigravityCli.autoCompactEnv(true, "abc"))
+        assertTrue(AntigravityCli.autoCompactEnv(true, "50").contains("AGY_CLI_AUTO_COMPACT_OVERRIDE=50%"))
+        assertTrue(AntigravityCli.autoCompactEnv(true, "50%").contains("AGY_CLI_AUTO_COMPACT_OVERRIDE=50%"))
+        assertTrue(AntigravityCli.autoCompactEnv(false, "50").contains("AGY_CLI_AUTO_COMPACT_OVERRIDE=100%"))
+        assertEquals(50, AntigravityCli.compactThresholdPercent("50"))
+        assertNull(AntigravityCli.compactThresholdPercent(""))
+        assertNull(AntigravityCli.compactThresholdPercent("0"))
+        assertNull(AntigravityCli.compactThresholdPercent("101"))
     }
 
     @Test
