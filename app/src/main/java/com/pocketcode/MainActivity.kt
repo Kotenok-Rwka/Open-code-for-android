@@ -261,9 +261,22 @@ class MainActivity : ComponentActivity() {
                 // Читаем высоту клавиатуры через derivedStateOf: иначе весь экран перерисовывался бы на каждом кадре её анимации
                 val imeInsets = androidx.compose.foundation.layout.WindowInsets.ime
                 val imeMinPx = with(imeDensity) { 160.dp.roundToPx() }
-                val imeOn by remember(imeInsets, imeDensity, imeMinPx) {
+                val imeByInsets by remember(imeInsets, imeDensity, imeMinPx) {
                     androidx.compose.runtime.derivedStateOf { imeInsets.getBottom(imeDensity) > imeMinPx }
                 }
+                // Вторая проверка: на телефонах с adjustResize окно само сжимается под клавиатуру,
+                // и WindowInsets.ime приходит нулевым. Тогда клавиатура видна по уменьшению высоты окна.
+                val rootView = androidx.compose.ui.platform.LocalView.current
+                var rootHeight by remember { mutableStateOf(0) }
+                val winHeightPx = with(imeDensity) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.roundToPx() }
+                androidx.compose.runtime.DisposableEffect(rootView) {
+                    rootHeight = rootView.height
+                    val l = android.view.ViewTreeObserver.OnGlobalLayoutListener { rootHeight = rootView.height }
+                    rootView.viewTreeObserver.addOnGlobalLayoutListener(l)
+                    onDispose { rootView.viewTreeObserver.removeOnGlobalLayoutListener(l) }
+                }
+                val imeByHeight = winHeightPx > 0 && rootHeight > 0 && (winHeightPx - rootHeight) > imeMinPx
+                val imeOn = imeByInsets || imeByHeight
                 val section = when (screen) {
                     Screen.CHAT -> 0
                     Screen.HUB_PROJECT, Screen.PROJECTS, Screen.FILES, Screen.SEARCH, Screen.DIFF, Screen.GIT, Screen.TERMINAL, Screen.VIDEO, Screen.HOST, Screen.TOON -> 1
