@@ -76,6 +76,10 @@ object AntigravityCli {
     fun parseVersion(output: String): String? =
         Regex("""\d+(?:\.\d+)+\S*""").find(output)?.value
 
+    /** Адрес аккаунта из вывода `agy login --status` (agy печатает email) или null. */
+    fun statusEmail(output: String): String? =
+        Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""").find(output)?.value?.trimEnd('.')
+
     /** Есть ли новая версия: latest старше/равна installed — false. */
     fun newerVersion(installed: String?, latest: String?): Boolean {
         fun nums(s: String?): List<Int>? = parseVersion(s.orEmpty())?.substringBefore('-')?.split('.')?.map { it.toIntOrNull() ?: return null }
@@ -172,8 +176,15 @@ object AntigravityCli {
             .replace("§FINALE§", if (update) UPDATE_FINALE else "")
             .replace('§', '$')
 
-    /** Вход без браузера: печатает ссылку и ждёт код подтверждения в Терминале. */
-    fun loginCommand(): String = "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy login --no-browser"
+    /**
+     * Вход без браузера: печатает ссылку и ждёт код подтверждения в Терминале.
+     * Сначала выходим из прежнего аккаунта: без выхода agy часто оставляет старый вход
+     * и в браузере не даёт выбрать другой Google-аккаунт, поэтому лимиты остаются от него.
+     */
+    fun loginCommand(): String =
+        "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy logout >/dev/null 2>&1; " +
+        "echo \"Прежний вход Antigravity очищен — в браузере выбери нужный Google-аккаунт.\"; " +
+        "agy login --no-browser"
 
     /** Выход из аккаунта Antigravity и очистка сохранённых ключей. */
     fun logoutCommand(): String = "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy logout"

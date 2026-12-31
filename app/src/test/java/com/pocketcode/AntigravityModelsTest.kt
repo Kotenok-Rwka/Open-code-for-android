@@ -58,6 +58,20 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun readsAccountEmailFromLoginStatus() {
+        assertEquals("user@gmail.com", AntigravityCli.statusEmail("Signed in as user@gmail.com\n"))
+        assertEquals("a.b+c@googlemail.com", AntigravityCli.statusEmail("Email: a.b+c@googlemail.com."))
+        assertNull(AntigravityCli.statusEmail("Error: not signed in; run 'agy login' to sign in"))
+    }
+
+    @Test
+    fun loginCommandLogsOutBeforeSignIn() {
+        val cmd = AntigravityCli.loginCommand()
+        assertTrue(cmd.contains("agy logout"))
+        assertTrue(cmd.indexOf("agy logout") < cmd.indexOf("agy login --no-browser"))
+    }
+
+    @Test
     fun explainsThirdPartyLimit() {
         val msg = "5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h57m55s."
         val hint = AntigravityCli.thirdPartyLimitHint(msg)

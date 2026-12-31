@@ -3152,12 +3152,16 @@ class ChatController(
                 if (Regex("opencode\\s+auth\\b").containsMatchIn(c)) { refreshOcProviders(); refreshOcV2Providers() }
                 // Смена аккаунта Antigravity: лимиты старого аккаунта больше не показываем,
                 // после входа сразу запрашиваем лимиты нового.
-                if (Regex("agy\\s+logout\\b").containsMatchIn(c)) {
+                // Сначала проверяем вход: команда входа теперь сама делает `agy logout`,
+                // и ветка выхода не должна перехватывать её.
+                if (Regex("agy\\s+login\\b(?!\\s+--status)").containsMatchIn(c)) {
                     resetAgUsage()
-                } else if (Regex("agy\\s+login\\b(?!\\s+--status)").containsMatchIn(c)) {
-                    resetAgUsage()
+                    resetAgConversation("Вход Antigravity обновлён — следующий запрос начнёт новую беседу. " +
+                        "Контекст прошлого аккаунта не будет тратить лимит нового.")
                     checkAg()
                     if (antigravityMode) loadAgUsage()
+                } else if (Regex("agy\\s+logout\\b").containsMatchIn(c)) {
+                    resetAgUsage()
                 }
             }
         }
@@ -4981,6 +4985,10 @@ class ChatController(
     private var agUsageLoadedAt = 0L
     private var agUsageGen = 0
 
+    /** Email текущего аккаунта Antigravity из `agy login --status` (пусто — agy его не показал). */
+    var agAccountEmail by mutableStateOf(settingsStore.rawGet("agAccountEmail").orEmpty())
+        private set
+
     /** Один agy за раз: параллельные запуски ломают обновление входа («timed out waiting for authentication»). */
     private val agCliLock = kotlinx.coroutines.sync.Mutex()
 
@@ -4994,6 +5002,32 @@ class ChatController(
         agUsageLoadedAt = 0L
         agUsageBusy = false
         settingsStore.rawPut("agUsageCache", "")
+    }
+
+    /**
+     * Смена аккаунта Antigravity: беседа `agy --conversation <id>` принадлежит прошлому аккаунту
+     * и несёт его контекст. Под новым аккаунтом такой контекст тратит его лимит (может сжечь
+     * весь 5-часовой лимит за один шаг), поэтому начинаем новую беседу и чистим старые id.
+     */
+    private fun resetAgConversation(notice: String = "") {
+        val hadConv = agConversationId != null || agLastInputTokens > 0 || agContextTokens > 0
+        agConversationId = null
+        agLastInputTokens = 0
+        agContextTokens = 0
+        if (hadConv) {
+            persist()
+            if (notice.isNotEmpty()) items += UiItem.Notice(notice)
+        }
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    for (meta in sessions.list()) {
+                        val data = sessions.load(meta.id) ?: continue
+                        if (data.agConversationId != null) sessions.save(data.copy(agConversationId = null))
+                    }
+                }
+            }
+        }
     }
 
     fun loadAgUsage() {
@@ -5172,11 +5206,27 @@ class ChatController(
             }.getOrDefault("__no")
             if (st.contains("__ok")) {
                 val wasOut = agStatus == "no_login"
+                val note = st.replace("__ok", "").replace("__no", "").trim()
+                val email = AntigravityCli.statusEmail(note).orEmpty()
+                val changedAccount = email.isNotEmpty() && agAccountEmail.isNotEmpty() &&
+                    !email.equals(agAccountEmail, ignoreCase = true)
+                if (email.isNotEmpty() && email != agAccountEmail) {
+                    agAccountEmail = email
+                    settingsStore.rawPut("agAccountEmail", email)
+                }
                 agStatus = "ok"; agStatusNote = ""
-                // Смена аккаунта: старые лимиты убираем. При обычной проверке показанные
-                // цифры и ошибку не сбрасываем — плашка не должна мигать и пропадать.
-                if (wasOut) {
+                // Смена аккаунта: старые лимиты и беседа прошлого аккаунта больше не используются.
+                // При обычной проверке показанные цифры и ошибку не сбрасываем — плашка не должна
+                // мигать и пропадать.
+                if (changedAccount) {
+                    AppLog.log("AGY", "аккаунт Antigravity изменён: $agAccountEmail")
                     resetAgUsage()
+                    resetAgConversation("Аккаунт Antigravity изменён ($email) — следующий запрос начнёт новую беседу. " +
+                        "Контекст прошлого аккаунта не будет тратить лимит нового.")
+                    if (antigravityMode) loadAgUsage()
+                } else if (wasOut) {
+                    resetAgUsage()
+                    resetAgConversation("Вход Antigravity обновлён — следующий запрос начнёт новую беседу.")
                     if (antigravityMode) ensureAgUsage(0L)
                 } else if (antigravityMode && agUsageLoadedAt == 0L && !agUsageBusy) {
                     ensureAgUsage(0L)
@@ -9001,6 +9051,9 @@ class ChatController(
             // Старый agy из копии от сорванного обновления и проверка новой версии agy.
             runCatching { agRecoverBackup() }
             runCatching { checkAgVersion() }
+            // Проверяем, тот ли аккаунт Antigravity активен: если его сменили вне приложения,
+            // старые лимиты и беседа прошлого аккаунта сбрасываются при запуске.
+            if (antigravityMode) checkAg()
         }
         refreshProjects()
         // Проект и его беседа OpenCode восстанавливаются после перезапуска процесса, иначе

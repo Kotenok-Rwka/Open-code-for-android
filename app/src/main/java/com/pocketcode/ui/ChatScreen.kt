@@ -950,6 +950,7 @@ fun ChatScreen(
                                 TextButton(onClick = { vm.loadAgMcp() }, enabled = !vm.agMcpBusy) { Text("Проверить MCP") }
                                 TextButton(onClick = { vm.loadAgUsage() }, enabled = !vm.agUsageBusy) { Text("Лимиты (agy usage)") }
                             }
+                            if (vm.agAccountEmail.isNotBlank()) Text("Аккаунт Antigravity: ${vm.agAccountEmail}", style = MaterialTheme.typography.bodySmall)
                             if (vm.agUsageGroups.isNotEmpty()) Text(AntigravityUsage.detail(vm.agUsageGroups), style = MaterialTheme.typography.bodySmall)
                             else if (vm.agUsageText.isNotBlank()) Text(vm.agUsageText, style = MaterialTheme.typography.bodySmall)
                             if (vm.agUsageError.isNotBlank()) Text(vm.agUsageError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -967,6 +968,9 @@ fun ChatScreen(
                     title = { Text("Лимиты Antigravity") },
                     text = {
                         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (vm.agAccountEmail.isNotBlank()) {
+                                Text("Аккаунт Antigravity: ${vm.agAccountEmail}", style = MaterialTheme.typography.bodySmall)
+                            }
                             if (vm.agContextTokens > 0) {
                                 Text("Контекст беседы: ${AntigravityCli.tokens(vm.agContextTokens)} токенов", style = MaterialTheme.typography.bodySmall)
                                 Text("Сколько токенов ушло в модель на последнем ответе (вход + кэш промпта). Это и есть размер контекста беседы: agy на каждом шаге заново отправляет его модели. Размер окна модели в потоке agy не передаётся.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
