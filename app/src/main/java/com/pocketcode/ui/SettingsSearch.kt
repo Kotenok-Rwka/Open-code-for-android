@@ -57,6 +57,7 @@ val SETTING_INDEX = listOf(
     SettingEntry("Лимиты и бюджет запросов OpenCode", "Агент → Настройки OpenCode", "429 лимит бюджет запросов в день повтор запасная модель", "OCSETTINGS"),
     SettingEntry("Доступ OpenCode вне проекта / root", "Агент → Настройки OpenCode", "доступ вне папки проекта root рут proc разрешить запретить спрашивать external directory", "OCSETTINGS"),
     SettingEntry("Автосжатие беседы OpenCode", "Агент → Настройки OpenCode", "сжатие compact автосжатие контекст беседа", "OCSETTINGS"),
+    SettingEntry("Встроенное автосжатие OpenCode 2 и buffer", "Агент → Настройки OpenCode", "встроенное автосжатие compaction auto buffer буфер запас свободное место процент окно модели контекст сводка", "OCSETTINGS"),
     SettingEntry("Тексты «До конца» и повторы ответов", "Агент → Настройки OpenCode", "до конца повтор цикл зацикливание текст продолжения остановка страховка", "OCSETTINGS"),
     SettingEntry("Режим фокуса («Только вывод»)", "Чат → ⋮ → Только вывод (фокус)", "фокус только вывод экран бегущая строка", "CHAT"),
     SettingEntry("Среда Linux", "Ещё → Среда Linux", "linux линукс alpine proot установить bash python git node apk", "LINUX"),

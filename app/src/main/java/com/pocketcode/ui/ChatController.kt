@@ -3923,7 +3923,7 @@ class ChatController(
     var backupPassword by mutableStateOf("")
 
     private val backupPrefKeys = listOf(
-        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocTryMaxIdle", "ocTryMaxTotal", "ocRepeatStop", "ocKeepPrompt", "ocLoopStopText", "ocAutoSwitch", "ocAutoCompact", "ocRateRetryMin", "ocSearch", "ocAgent", "ocVariant", "ocOrchPlanner", "ocOrchExecutor", "ocMcp", "ocPlugins", "ocCommands", "ocExtraJson",
+        "syncRepo", "syncProjects", "syncInterval", "syncHost", "ocFallback", "ocTryAll", "ocTryMaxIdle", "ocTryMaxTotal", "ocRepeatStop", "ocKeepPrompt", "ocLoopStopText", "ocAutoSwitch", "ocAutoCompact", "ocCompactAuto", "ocCompactBuffer", "ocRateRetryMin", "ocSearch", "ocAgent", "ocVariant", "ocOrchPlanner", "ocOrchExecutor", "ocMcp", "ocPlugins", "ocCommands", "ocExtraJson",
         "hostMode", "rootDelay", "rpmLimit", "ratePeriod", "learnDone", "savedModels", "fallbackChain", "profileRates", "sf_undo", "ocBudget", "ocListLim", "ocShowLim", "ocFresh", "ocExtMode", "ocModel", "ocCards", "themeMode", "palette", "amoled", "uiStyle", "reduceMotion", "templates", "stars", "ocPins", "ocTitles", "bigInput",
     )
 
@@ -6434,7 +6434,7 @@ class ChatController(
         val dir = File(linuxEnv.rootfs, OpenCode2.CONFIG_DIR.removePrefix("/"))
         dir.mkdirs()
         val f = File(dir, "opencode.json")
-        val cfg = OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject, ocSearch, ocMcpList, ocPlugins, ocCommands, ocExtraJson, ocOrchPlanner, ocOrchExecutor)
+        val cfg = OpenCode2.config(ocExtMode == "allow" || ocAllowSession, ocGranted.toList(), ocConfigRead()["provider"] as? kotlinx.serialization.json.JsonObject, ocSearch, ocMcpList, ocPlugins, ocCommands, ocExtraJson, ocOrchPlanner, ocOrchExecutor, ocCompactAuto, ocCompactBuffer)
         // Пишем только при изменении: иначе OpenCode каждый раз считает настройки новыми
         if (runCatching { f.readText() }.getOrNull() != cfg) f.writeText(cfg)
         val ins = File(dir, "pocketcode.md")
@@ -6579,6 +6579,25 @@ class ChatController(
         private set
     fun setOcAutoCompactValue(v: Int) { ocAutoCompact = v; settingsStore.rawPut("ocAutoCompact", v.toString()) }
     private var ocCompactSoon = false
+
+    /** Встроенное автосжатие OpenCode 2 (compaction.auto): выключено — сам беседу не сжимает. */
+    var ocCompactAuto by mutableStateOf(settingsStore.rawGet("ocCompactAuto") != "0")
+        private set
+    fun setOcCompactAutoValue(v: Boolean) {
+        ocCompactAuto = v
+        settingsStore.rawPut("ocCompactAuto", if (v) "1" else "0")
+        if (linuxActive) scope.launch { runCatching { withContext(Dispatchers.IO) { writeOc2Config() } } }
+    }
+
+    /** Buffer встроенного сжатия OpenCode, % окна модели (1..99); пусто — по умолчанию OpenCode. */
+    var ocCompactBuffer by mutableStateOf(settingsStore.rawGet("ocCompactBuffer").orEmpty())
+        private set
+    fun setOcCompactBufferValue(v: String) {
+        val n = OpenCode2.compactBufferPercent(v) ?: 0
+        ocCompactBuffer = if (n > 0) n.toString() else ""
+        settingsStore.rawPut("ocCompactBuffer", ocCompactBuffer)
+        if (linuxActive) scope.launch { runCatching { withContext(Dispatchers.IO) { writeOc2Config() } } }
+    }
 
     var ocPins by mutableStateOf(settingsStore.rawGet("ocPins")?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: emptySet<String>())
         private set

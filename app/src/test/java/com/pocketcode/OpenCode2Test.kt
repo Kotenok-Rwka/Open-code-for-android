@@ -179,6 +179,42 @@ class OpenCode2Test {
     }
 
     @Test
+    fun builtInCompactionGoesToConfig() {
+        assertEquals(20, OpenCode2.compactBufferPercent("20"))
+        assertEquals(20, OpenCode2.compactBufferPercent(" 20% "))
+        assertNull(OpenCode2.compactBufferPercent(""))
+        assertNull(OpenCode2.compactBufferPercent("0"))
+        assertNull(OpenCode2.compactBufferPercent("100"))
+        assertNull(OpenCode2.compactBufferPercent("abc"))
+
+        fun comp(auto: Boolean, buf: String?, extra: String = ""): kotlinx.serialization.json.JsonObject {
+            val cfg = OpenCode2.config(true, emptyList(), null, "tinyfish", emptyList(), emptyList(), emptyList(), extra, "", "", auto, buf)
+            return (Json.parseToJsonElement(cfg) as kotlinx.serialization.json.JsonObject)["compaction"] as kotlinx.serialization.json.JsonObject
+        }
+
+        val on = comp(true, "20")
+        assertEquals("true", (on["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("20%", (on["buffer"] as kotlinx.serialization.json.JsonPrimitive).content)
+
+        // пустое поле — buffer не пишется, работает запас OpenCode по умолчанию
+        val def = comp(true, "")
+        assertEquals("true", (def["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertNull(def["buffer"])
+
+        // выключенное автосжатие: auto=false, buffer не нужен
+        val off = comp(false, "20")
+        assertEquals("false", (off["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertNull(off["buffer"])
+
+        // keep из доп. JSON остаётся, а auto и buffer из доп. JSON перекрываются настройками приложения
+        val merged = comp(true, "", "{\"compaction\":{\"keep\":{\"tokens\":8000},\"auto\":false,\"buffer\":\"30%\"}}")
+        assertEquals("true", (merged["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertNull(merged["buffer"])
+        val keep = merged["keep"] as kotlinx.serialization.json.JsonObject
+        assertEquals("8000", (keep["tokens"] as kotlinx.serialization.json.JsonPrimitive).content)
+    }
+
+    @Test
     fun orchestratorAgentsGoToConfig() {
         val extra = "{\"agents\":{\"reviewer\":{\"description\":\"x\"},\"planner\":{\"description\":\"old\"}}}"
         val cfg = OpenCode2.config(true, emptyList(), null, "tinyfish", emptyList(), emptyList(), emptyList(), extra, "opencode/model-a", "openai/gpt-5#high")

@@ -187,6 +187,27 @@ object OpenCode2 {
         return null
     }
 
+    /** Buffer встроенного сжатия OpenCode в процентах окна модели (1..99) или null, если поле пустое/неверное. */
+    fun compactBufferPercent(input: String?): Int? {
+        val s = input.orEmpty().trim().removeSuffix("%").trim()
+        if (s.isEmpty() || s.length > 2 || !s.all { it.isDigit() }) return null
+        return s.toIntOrNull()?.takeIf { it in 1..99 }
+    }
+
+    /**
+     * Блок compaction для opencode.json. Это свободное место в конце окна, а не точка сжатия:
+     * buffer "20%" значит «сжатие при заполнении на 80%». auto — переключатель встроенного сжатия;
+     * при выключенном auto buffer не пишется. Другие ключи compaction из доп. JSON (keep, background)
+     * остаются, а auto и buffer задаёт приложение.
+     */
+    fun compactionConfig(auto: Boolean, bufferPercent: String?, extra: JsonObject? = null): JsonObject {
+        val out = LinkedHashMap<String, JsonElement>()
+        extra?.forEach { (k, v) -> if (k != "auto" && k != "buffer") out[k] = v }
+        out["auto"] = JsonPrimitive(auto)
+        if (auto) compactBufferPercent(bufferPercent)?.let { out["buffer"] = JsonPrimitive("$it%") }
+        return JsonObject(out)
+    }
+
     /** Модель с вариантом: «провайдер/модель#вариант» (если вариант ещё не указан). */
     fun modelWithVariant(model: String, variant: String): String {
         val m = model.trim()
@@ -294,13 +315,15 @@ object OpenCode2 {
      * при нулевом балансе отвечает HTTP 402, а бесплатный Exa на мобильной сети отвечает HTTP 403.
      * Подключаются правила из [instructions], MCP-серверы [mcp], плагины [plugins], команды [commands]
      * и доп. настройки из [extraJson] (agents, skills, compaction и т.п.): поля, которые ведёт приложение
-     * (permissions, websearch, instructions), из доп. JSON не перезаписываются.
+     * (permissions, websearch, instructions, compaction.auto и compaction.buffer), из доп. JSON не перезаписываются.
+     * Встроенное автосжатие задают [compactAuto] и [compactBuffer] (buffer — свободное место в % окна).
      */
     fun config(
         allowAll: Boolean, granted: List<String>, custom: JsonObject? = null, websearch: String = SEARCH_PROVIDER,
         mcp: List<Mcp> = emptyList(), plugins: List<String> = emptyList(),
         commands: List<Cmd> = emptyList(), extraJson: String = "",
         orchPlanner: String = "", orchExecutor: String = "",
+        compactAuto: Boolean = true, compactBuffer: String? = null,
     ): String {
         fun rule(action: String, resource: String, effect: String) = buildJsonObject {
             put("action", action)
@@ -357,6 +380,8 @@ object OpenCode2 {
             val oldAgents = base["agents"] as? JsonObject ?: JsonObject(emptyMap())
             base["agents"] = JsonObject(oldAgents + orch)
         }
+        // Встроенное автосжатие OpenCode: переключатель и buffer из настроек важнее доп. JSON
+        base["compaction"] = compactionConfig(compactAuto, compactBuffer, base["compaction"] as? JsonObject)
         return JsonObject(base).toString()
     }
 

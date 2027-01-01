@@ -256,6 +256,33 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                             androidx.compose.material3.FilterChip(selected = vm.ocAutoCompact == v, onClick = { vm.setOcAutoCompactValue(v) }, label = { Text(l) })
                         }
                     }
+                    Text(
+                        "Это сжатие силами PocketCode: оно просит у модели сводку и начинает новую сессию. А ниже — встроенное сжатие самого OpenCode 2, оно работает отдельно.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Встроенное автосжатие OpenCode 2 (compaction.auto)", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        AppSwitch(checked = vm.ocCompactAuto, onCheckedChange = { vm.setOcCompactAutoValue(it) })
+                    }
+                    Text(
+                        "Включено — OpenCode сам заменяет старую часть беседы сводкой у предела окна модели. Выключено — compaction.auto=false: сам он беседу не сжимает, но «/compact» и кнопка «Сжать беседу» работают.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    if (vm.ocCompactAuto) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = vm.ocCompactBuffer,
+                            onValueChange = { vm.setOcCompactBufferValue(it) },
+                            singleLine = true,
+                            label = { Text("Запас места (buffer), % окна модели") },
+                            placeholder = { Text("пусто — по умолчанию (15%)") },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "Тут наоборот по сравнению с Antigravity: это не точка сжатия, а свободное место в конце окна. Например, 20 — оставить 20% свободными, и OpenCode начнёт сжатие при заполнении на 80%. Пусто — запас OpenCode по умолчанию: 15%, но не меньше 16 тыс. токенов. Проценты работают в OpenCode 2.2.5 и новее.",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                 }
             }
             androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
@@ -442,7 +469,7 @@ fun OcSessionsScreen(vm: ChatController, onBack: () -> Unit, onOpened: () -> Uni
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Доп. настройки OpenCode (JSON)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Любые другие настройки OpenCode 2 из его документации: agents, skills, compaction, attachments, watcher, shell и так далее. Это объект JSON, например {\"skills\":[\"./team-skills\"]}. Права, поиск и правила PocketCode остаются за приложением: их эти настройки не меняют.",
+                        "Любые другие настройки OpenCode 2 из его документации: agents, skills, attachments, watcher, shell и так далее. В compaction тут можно задать keep и background, а auto и buffer задаются переключателем и полем выше. Это объект JSON, например {\"skills\":[\"./team-skills\"]}. Права, поиск и правила PocketCode остаются за приложением: их эти настройки не меняют.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     androidx.compose.material3.OutlinedTextField(
