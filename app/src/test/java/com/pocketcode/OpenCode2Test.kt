@@ -196,7 +196,7 @@ class OpenCode2Test {
         assertEquals("true", (on["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertEquals("20%", (on["buffer"] as kotlinx.serialization.json.JsonPrimitive).content)
 
-        // пустое поле — buffer не пишется, работает запас OpenCode по умолчанию
+        // пустое поле без доп. JSON — buffer не пишется, работает запас OpenCode по умолчанию
         val def = comp(true, "")
         assertEquals("true", (def["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertNull(def["buffer"])
@@ -206,12 +206,27 @@ class OpenCode2Test {
         assertEquals("false", (off["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertNull(off["buffer"])
 
-        // keep из доп. JSON остаётся, а auto и buffer из доп. JSON перекрываются настройками приложения
+        // пустое поле buffer: auto и buffer из доп. JSON сохраняются, keep тоже на месте
         val merged = comp(true, "", "{\"compaction\":{\"keep\":{\"tokens\":8000},\"auto\":false,\"buffer\":\"30%\"}}")
-        assertEquals("true", (merged["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
-        assertNull(merged["buffer"])
+        assertEquals("false", (merged["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("30%", (merged["buffer"] as kotlinx.serialization.json.JsonPrimitive).content)
         val keep = merged["keep"] as kotlinx.serialization.json.JsonObject
         assertEquals("8000", (keep["tokens"] as kotlinx.serialization.json.JsonPrimitive).content)
+
+        // пустое поле и только auto в JSON: сохраняется auto из JSON
+        val jsonAuto = comp(true, "", "{\"compaction\":{\"auto\":false}}")
+        assertEquals("false", (jsonAuto["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertNull(jsonAuto["buffer"])
+
+        // заполненное поле buffer перекрывает auto и buffer из доп. JSON, keep остаётся
+        val over = comp(true, "20", "{\"compaction\":{\"keep\":{\"tokens\":8000},\"auto\":false,\"buffer\":\"30%\"}}")
+        assertEquals("true", (over["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals("20%", (over["buffer"] as kotlinx.serialization.json.JsonPrimitive).content)
+
+        // выключенный переключатель важнее доп. JSON
+        val offJson = comp(false, "", "{\"compaction\":{\"auto\":true,\"buffer\":\"30%\"}}")
+        assertEquals("false", (offJson["auto"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertNull(offJson["buffer"])
     }
 
     @Test

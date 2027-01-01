@@ -198,13 +198,26 @@ object OpenCode2 {
      * Блок compaction для opencode.json. Это свободное место в конце окна, а не точка сжатия:
      * buffer "20%" значит «сжатие при заполнении на 80%». auto — переключатель встроенного сжатия;
      * при выключенном auto buffer не пишется. Другие ключи compaction из доп. JSON (keep, background)
-     * остаются, а auto и buffer задаёт приложение.
+     * остаются. Если поле buffer заполнено — auto и buffer задаёт приложение. Если поле buffer
+     * пустое, auto и buffer из доп. JSON сохраняются; без них auto берётся из переключателя,
+     * а buffer не пишется (действует запас OpenCode по умолчанию). Выключенный переключатель
+     * всегда пишет auto=false и убирает buffer.
      */
     fun compactionConfig(auto: Boolean, bufferPercent: String?, extra: JsonObject? = null): JsonObject {
         val out = LinkedHashMap<String, JsonElement>()
-        extra?.forEach { (k, v) -> if (k != "auto" && k != "buffer") out[k] = v }
-        out["auto"] = JsonPrimitive(auto)
-        if (auto) compactBufferPercent(bufferPercent)?.let { out["buffer"] = JsonPrimitive("$it%") }
+        extra?.forEach { (k, v) -> out[k] = v }
+        if (!auto) {
+            out["auto"] = JsonPrimitive(false)
+            out.remove("buffer")
+            return JsonObject(out)
+        }
+        val p = compactBufferPercent(bufferPercent)
+        if (p != null) {
+            out["auto"] = JsonPrimitive(true)
+            out["buffer"] = JsonPrimitive("$p%")
+        } else if (out["auto"] == null) {
+            out["auto"] = JsonPrimitive(true)
+        }
         return JsonObject(out)
     }
 
@@ -315,8 +328,9 @@ object OpenCode2 {
      * при нулевом балансе отвечает HTTP 402, а бесплатный Exa на мобильной сети отвечает HTTP 403.
      * Подключаются правила из [instructions], MCP-серверы [mcp], плагины [plugins], команды [commands]
      * и доп. настройки из [extraJson] (agents, skills, compaction и т.п.): поля, которые ведёт приложение
-     * (permissions, websearch, instructions, compaction.auto и compaction.buffer), из доп. JSON не перезаписываются.
-     * Встроенное автосжатие задают [compactAuto] и [compactBuffer] (buffer — свободное место в % окна).
+     * (permissions, websearch, instructions), из доп. JSON не перезаписываются.
+     * Встроенное автосжатие задают [compactAuto] и [compactBuffer] (buffer — свободное место в % окна);
+     * при пустом buffer auto и buffer из compaction в доп. JSON сохраняются.
      */
     fun config(
         allowAll: Boolean, granted: List<String>, custom: JsonObject? = null, websearch: String = SEARCH_PROVIDER,
