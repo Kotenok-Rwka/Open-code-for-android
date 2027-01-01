@@ -3462,7 +3462,7 @@
   "Не показывать в чате служебные строки про проверки, предохранитель и выбор модели-помощника. Красные ошибки при этом остаются, но их можно скрыть кнопкой «✕ Скрыть» рядом с сообщением.": "Do not show service lines about checks, breaker and helper model in chat. Red errors remain but can be hidden with the ✕ Hide button next to the message.",
   "Держать экран включённым": "Keep screen on",
   "Для слабых прошивок: во время работы агента экран не гаснет. Расходует больше батареи.": "For weak firmwares: keep the screen on while the agent works. Uses more battery.",
-  "Агент работает: «Уточнить сейчас» передаст текст на текущем шаге, ▲ поставит в очередь": "Agent is working: “Clarify now” passes text at the current step, ▲ puts it in the queue",
+  "Агент работает: «Уточнить сейчас» прервёт текущий шаг и отправит сразу, ▲ поставит в очередь": "Agent is working: “Clarify now” interrupts the current step and sends at once, ▲ puts it in the queue",
   "Задач в очереди нет": "No queued tasks",
   "Размеры папок, поиск файлов, очистка кэша": "Folder sizes, file search, cache cleanup",
   "Роли моделей": "Model roles",

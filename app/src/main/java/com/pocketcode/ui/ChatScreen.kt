@@ -489,7 +489,7 @@ fun ChatScreen(
                 ) {
                     Text(
                         if (vm.queue.isNotEmpty()) "В очереди задач: ${vm.queue.size}"
-                        else if (vm.running) "Агент работает: «Уточнить сейчас» передаст текст на текущем шаге, ▲ поставит в очередь"
+                        else if (vm.running) "Агент работает: «Уточнить сейчас» прервёт текущий шаг и отправит сразу, ▲ поставит в очередь"
                         else "Задач в очереди нет",
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 2,
@@ -500,12 +500,21 @@ fun ChatScreen(
                         TextButton(onClick = { vm.runQueueNow() }) { Text("Отправить сейчас") }
                         TextButton(onClick = { showQueue = true }) { Text("Очередь") }
                     }
-                    if (vm.running && input.isNotBlank()) {
-                        TextButton(
-                            onClick = { vm.sendWhileRunning(input); input = ""; hideKeyboard() },
-                            enabled = true,
-                        ) { Text("Уточнить сейчас") }
-                    }
+                }
+            }
+            // Кнопка видна и при открытой клавиатуре: раньше строка скрывалась вместе с остальными
+            // панелями (imeOpen), и во время ввода нельзя было сразу передать уточнение.
+            if (vm.running && input.isNotBlank()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "▲ — в очередь",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = { vm.sendWhileRunning(input); input = ""; hideKeyboard() },
+                    ) { Text("Уточнить сейчас") }
                 }
             }
             if (showTodos && vm.todos.isNotEmpty() && !quietRunning && !imeOpen) {

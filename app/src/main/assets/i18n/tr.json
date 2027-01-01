@@ -3528,7 +3528,7 @@
   "Не показывать в чате служебные строки про проверки, предохранитель и выбор модели-помощника. Красные ошибки при этом остаются, но их можно скрыть кнопкой «✕ Скрыть» рядом с сообщением.": "Çek, sigorta ve yardımcı model seçimi konusunda sohbette servis hatlarını göstermeyin. Kırmızı hatalar kalır ancak mesajın yanındaki “✕ Gizle” butonu kullanılarak gizlenebilirler.",
   "Держать экран включённым": "Ekranı açık tut",
   "Для слабых прошивок: во время работы агента экран не гаснет. Расходует больше батареи.": "Zayıf bellenim için: aracı çalışırken ekran kararmaz. Daha fazla pil tüketir.",
-  "Агент работает: «Уточнить сейчас» передаст текст на текущем шаге, ▲ поставит в очередь": "Temsilci çalışıyor: \"Şimdi Açıkla\" metni geçerli adımda iletecek, ▲ onu kuyruğa koyacak",
+  "Агент работает: «Уточнить сейчас» прервёт текущий шаг и отправит сразу, ▲ поставит в очередь": "Temsilci çalışıyor: \"Şimdi açıkla\" geçerli adımı keser ve hemen gönderir, ▲ kuyruğa koyar",
   "Задач в очереди нет": "Kuyrukta görev yok",
   "Размеры папок, поиск файлов, очистка кэша": "Klasör boyutları, dosya arama, önbellek temizleme",
   "Роли моделей": "Modellerin rolleri",

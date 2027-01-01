@@ -3528,7 +3528,7 @@
   "Не показывать в чате служебные строки про проверки, предохранитель и выбор модели-помощника. Красные ошибки при этом остаются, но их можно скрыть кнопкой «✕ Скрыть» рядом с сообщением.": "N'affichez pas les lignes de service dans le chat concernant les contrôles, les fusibles et le choix d'un modèle d'assistance. Les erreurs rouges subsistent, mais elles peuvent être masquées avec le bouton « ✕ Masquer » à côté du message.",
   "Держать экран включённым": "Gardez l'écran allumé",
   "Для слабых прошивок: во время работы агента экран не гаснет. Расходует больше батареи.": "Pour les micrologiciels faibles : l'écran ne s'assombrit pas pendant l'exécution de l'agent. Consomme plus de batterie.",
-  "Агент работает: «Уточнить сейчас» передаст текст на текущем шаге, ▲ поставит в очередь": "L'agent travaille : \"Clarify Now\" transmettra le texte à l'étape en cours, ▲ le mettra dans la file d'attente",
+  "Агент работает: «Уточнить сейчас» прервёт текущий шаг и отправит сразу, ▲ поставит в очередь": "L'agent travaille : « Préciser maintenant » interrompt l'étape en cours et envoie tout de suite, ▲ le met dans la file d'attente",
   "Задач в очереди нет": "Il n'y a aucune tâche dans la file d'attente",
   "Размеры папок, поиск файлов, очистка кэша": "Tailles des dossiers, recherche de fichiers, effacement du cache",
   "Роли моделей": "Rôles des modèles",

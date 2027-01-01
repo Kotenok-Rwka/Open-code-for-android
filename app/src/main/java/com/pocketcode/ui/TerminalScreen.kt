@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +50,7 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
     var tty by remember { mutableStateOf(false) }
     var danger by remember { mutableStateOf<String?>(null) }
     var cheat by remember { mutableStateOf(false) }
+    var pinsOpen by remember { mutableStateOf(false) }
     var agWarn by remember { mutableStateOf(false) }
     var agUpdateWarn by remember { mutableStateOf(false) }
     // -1 — «черновик», иначе индекс в истории команд для стрелок ↑/↓.
@@ -297,11 +299,40 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
                     )
                 }
             }
+            // Закреплённые команды видны над полем ввода, в том числе при открытой клавиатуре.
+            if (!vm.termBusy && vm.termPinned.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("★", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    vm.termPinned.forEach { c ->
+                        AssistChip(
+                            onClick = { cmd = c; histIdx = -1 },
+                            label = { Text(c.take(28)) },
+                        )
+                    }
+                    TextButton(
+                        onClick = { pinsOpen = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    ) { Text("Убрать", style = MaterialTheme.typography.labelSmall) }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = cmd, onValueChange = { cmd = it; histIdx = -1 }, modifier = Modifier.weight(1f),
                     placeholder = { Text(if (vm.termBusy) "ввод для программы" else "ls -la") }, singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace),
+                    trailingIcon = if (!vm.termBusy && cmd.isNotBlank()) {
+                        {
+                            val pinned = cmd.trim() in vm.termPinned
+                            TextButton(
+                                onClick = { vm.toggleTermPinned(cmd) },
+                                contentPadding = PaddingValues(4.dp),
+                            ) { Text(if (pinned) "★" else "☆", style = MaterialTheme.typography.titleMedium) }
+                        }
+                    } else null,
                 )
                 if (vm.termBusy) {
                     Button(onClick = { vm.termSend(cmd + (if (tty) "\r" else "\n")); cmd = "" }) { Text("↵") }
@@ -313,6 +344,35 @@ fun TerminalScreen(vm: ChatController, onBack: () -> Unit, onOpenHost: () -> Uni
             if (!imeOpen) BgPanel(vm)
         }
     }
+    if (pinsOpen) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { pinsOpen = false },
+        title = { Text("Закреплённые команды") },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (vm.termPinned.isEmpty()) Text(
+                    "Пока пусто. Напиши команду в поле ввода и нажми ☆, чтобы закрепить её.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                vm.termPinned.forEach { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            c,
+                            Modifier.weight(1f),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                        )
+                        TextButton(onClick = { cmd = c; pinsOpen = false }) { Text("Вставить") }
+                        TextButton(onClick = { vm.unpinTermCommand(c) }) { Text("Убрать") }
+                    }
+                }
+                Text(
+                    "Закреплённые команды показываются чипами над полем ввода: нажатие подставляет команду в поле. ☆ у поля закрепляет набранную команду, ★ — открепляет.",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { pinsOpen = false }) { Text("Закрыть") } },
+    )
     danger?.let { c ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { danger = null },

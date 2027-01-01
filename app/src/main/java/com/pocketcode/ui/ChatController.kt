@@ -2134,12 +2134,15 @@ class ChatController(
             send(t)
             return
         }
-        // В режимах CLI (agy, opencode) ввод во время хода процесс не читает: ставим
-        // уточнение в очередь, и оно уйдёт само сразу после ответа, а не зависнет.
+        // В режимах CLI (agy, opencode) ввод во время хода процесс не читает, поэтому
+        // «Уточнить сейчас» прерывает текущий шаг и сразу отправляет текст новым запросом.
+        // Изменения в файлах остаются, как при кнопке «Стоп».
         if (antigravityMode || openCodeMode) {
-            queue += t
-            saveQueue()
-            items += UiItem.Notice("Уточнение в очереди: отправится агенту сразу после текущего хода.")
+            notes.clear()
+            markPendingInterrupted()
+            cancelRun()
+            items += UiItem.Notice("Текущий шаг прерван, отправляю уточнение сразу.")
+            send(t)
             persist()
             return
         }
@@ -2993,6 +2996,35 @@ class ChatController(
     private fun rememberCommand(c: String) {
         termHistory = (termHistory.filter { it != c } + c).takeLast(40)
         settingsStore.rawPut("termHist", termHistory.joinToString("\u001f"))
+    }
+
+    /** Закреплённые пользователем команды терминала; хранятся между запусками приложения. */
+    var termPinned by mutableStateOf(
+        (settingsStore.rawGet("termPinned") ?: "").split('\u001f').map { it.trim() }.filter { it.isNotBlank() }.distinct().takeLast(30),
+    )
+        private set
+
+    private fun saveTermPinned() {
+        settingsStore.rawPut("termPinned", termPinned.joinToString("\u001f"))
+    }
+
+    fun pinTermCommand(cmd: String) {
+        val c = cmd.trim()
+        if (c.isEmpty()) return
+        if (c !in termPinned) termPinned = (termPinned + c).takeLast(30)
+        saveTermPinned()
+    }
+
+    fun unpinTermCommand(cmd: String) {
+        val c = cmd.trim()
+        termPinned = termPinned.filter { it != c }
+        saveTermPinned()
+    }
+
+    fun toggleTermPinned(cmd: String) {
+        val c = cmd.trim()
+        if (c.isEmpty()) return
+        if (c in termPinned) unpinTermCommand(c) else pinTermCommand(c)
     }
 
     /** Отправляет ассистенту вывод упавшей команды с просьбой разобраться. */

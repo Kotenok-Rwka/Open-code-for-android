@@ -3462,7 +3462,7 @@
   "Не показывать в чате служебные строки про проверки, предохранитель и выбор модели-помощника. Красные ошибки при этом остаются, но их можно скрыть кнопкой «✕ Скрыть» рядом с сообщением.": "Jangan tampilkan jalur servis di chat tentang pengecekan, sekring dan pemilihan model pembantu. Kesalahan berwarna merah tetap ada, tetapi dapat disembunyikan dengan tombol “✕ Sembunyikan” di sebelah pesan.",
   "Держать экран включённым": "Tetap nyalakan layar",
   "Для слабых прошивок: во время работы агента экран не гаснет. Расходует больше батареи.": "Untuk firmware lemah: layar tidak menjadi gelap saat agen sedang berjalan. Mengkonsumsi lebih banyak baterai.",
-  "Агент работает: «Уточнить сейчас» передаст текст на текущем шаге, ▲ поставит в очередь": "Agen sedang bekerja: \"Klarifikasi Sekarang\" akan mengirimkan teks pada langkah saat ini, ▲ akan memasukkannya ke dalam antrian",
+  "Агент работает: «Уточнить сейчас» прервёт текущий шаг и отправит сразу, ▲ поставит в очередь": "Agen sedang bekerja: \"Klarifikasi sekarang\" menghentikan langkah saat ini dan langsung mengirim, ▲ memasukkannya ke antrian",
   "Задач в очереди нет": "Tidak ada tugas dalam antrian",
   "Размеры папок, поиск файлов, очистка кэша": "Ukuran folder, pencarian file, pembersihan cache",
   "Роли моделей": "Peran model",

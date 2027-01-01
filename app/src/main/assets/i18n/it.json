@@ -3528,7 +3528,7 @@
   "Не показывать в чате служебные строки про проверки, предохранитель и выбор модели-помощника. Красные ошибки при этом остаются, но их можно скрыть кнопкой «✕ Скрыть» рядом с сообщением.": "Non mostrare linee di servizio nella chat su controlli, fusibili e scelta di un modello di supporto. Gli errori rossi rimangono, ma possono essere nascosti con il pulsante “✕ Nascondi” accanto al messaggio.",
   "Держать экран включённым": "Tieni lo schermo acceso",
   "Для слабых прошивок: во время работы агента экран не гаснет. Расходует больше батареи.": "Per firmware debole: lo schermo non si oscura mentre l'agente è in esecuzione. Consuma più batteria.",
-  "Агент работает: «Уточнить сейчас» передаст текст на текущем шаге, ▲ поставит в очередь": "L'agente è in funzione: “Clarify Now” trasmetterà il testo al passo attuale, ▲ lo metterà in coda",
+  "Агент работает: «Уточнить сейчас» прервёт текущий шаг и отправит сразу, ▲ поставит в очередь": "L'agente è in funzione: “Chiarisci ora” interrompe il passo attuale e invia subito, ▲ lo mette in coda",
   "Задач в очереди нет": "Non ci sono attività in coda",
   "Размеры папок, поиск файлов, очистка кэша": "Dimensioni delle cartelle, ricerca di file, svuotamento della cache",
   "Роли моделей": "Ruoli dei modelli",
