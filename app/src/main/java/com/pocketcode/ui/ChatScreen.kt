@@ -1576,9 +1576,11 @@ fun ChatScreen(
                     Text("Список берётся командой agy models в Linux.", style = MaterialTheme.typography.labelSmall)
                     if (vm.agModelsBusy) Text("Загружаю список…", style = MaterialTheme.typography.labelSmall)
                     if (!vm.agModelsBusy && vm.agModelList.isEmpty()) Text(
-                        "Список пуст. На бесплатном плане без подписки режим работает, но выбрать модель нельзя — Antigravity берёт модель по умолчанию. Заодно проверь вход: Терминал → «Antigravity: войти». " + vm.agModelsNote,
+                        if (vm.agModelsNote.isNotBlank()) "Список моделей не загрузился: " + vm.agModelsNote
+                        else "Список пуст. На бесплатном плане без подписки режим работает, но выбрать модель нельзя — Antigravity берёт модель по умолчанию. Заодно проверь вход: Терминал → «Antigravity: войти». Если подписка Pro/Ultra есть, а список пуст — виноват сам agy или его каталог моделей: обнови agy и повтори.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    TextButton(onClick = { vm.loadAgModels() }, enabled = !vm.agModelsBusy) { Text("Обновить список") }
                     vm.agModelList.take(80).forEach { m ->
                         TextButton(onClick = { vm.setAgModelValue(m.id); dlg = "" }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.fillMaxWidth()) {

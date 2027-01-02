@@ -808,23 +808,89 @@ fi
     /** Модель из `agy models`: slug для `--model` и подпись для списка. */
     data class Model(val id: String, val name: String)
 
+    /** ANSI-последовательности (цвета, курсор), которые agy может писать в вывод. */
+    private val ANSI_ESC = Regex("\u001B\\[[0-?]*[ -/]*[@-~]")
+
+    /** Текст без ANSI-последовательностей и управляющих символов (кроме перевода строки и табуляции). */
+    fun stripAnsi(text: String): String =
+        ANSI_ESC.replace(text, "").replace("\r", "").filter { it == '\n' || it == '\t' || it.code >= 32 }
+
+    /** Строка «id  Название» с разделением двумя и более пробелами (если agy перестал ставить табуляцию). */
+    private val SPACED_MODEL = Regex("""^(\S+)\s{2,}(.+)$""")
+
+    /** Проверка строки модели: slug без пробелов и не длиннее 80 символов, название не пустое. */
+    private fun validModel(id: String, name: String): Boolean =
+        id.isNotEmpty() && name.isNotEmpty() && id.length <= 80 && name.length <= 80 &&
+            id.all { it.isLetterOrDigit() || it in "-_./:" }
+
     /**
      * Разбирает вывод `agy models`: одна модель на строку, slug и подпись через табуляцию
-     * (например, «gemini-3.8-flash-high<TAB>Gemini 3.8 Flash (High)»).
-     * Строки без табуляции (прогресс «Fetching available models…», ошибка входа) пропускаем.
+     * (например, «gemini-3.8-flash-high<TAB>Gemini 3.8 Flash (High)»). Если табуляции нет,
+     * принимает разделение двумя и более пробелами.
+     * Строки прогресса «Fetching available models…» и ошибки входа пропускаем.
      */
     fun parseModels(output: String): List<Model> {
         val out = ArrayList<Model>()
-        for (line in output.lineSequence()) {
-            val parts = line.trim().split('\t').map { it.trim() }
-            if (parts.size < 2) continue
-            val id = parts[0]
-            val name = parts[1]
-            if (id.isEmpty() || name.isEmpty() || id.length > 80 || name.length > 80) continue
-            if (!id.all { it.isLetterOrDigit() || it in "-_./:" }) continue
+        for (rawLine in stripAnsi(output).lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            val tab = line.indexOf('\t')
+            val id: String
+            val name: String
+            if (tab > 0) {
+                id = line.substring(0, tab).trim()
+                name = line.substring(tab + 1).trim()
+            } else {
+                val m = SPACED_MODEL.find(line) ?: continue
+                id = m.groupValues[1].trim()
+                name = m.groupValues[2].trim()
+            }
+            if (!validModel(id, name)) continue
             if (out.none { it.id == id }) out += Model(id, name)
         }
         return out
+    }
+
+    /**
+     * Разбирает `agy --output-format json models`: модели лежат в command.data.models
+     * (id и label); если их там нет — разбирает строку response как обычный `agy models`.
+     * Нужен, когда текстовый вывод agy изменился или не распознался.
+     */
+    fun parseModelsJson(output: String): List<Model> {
+        val text = stripAnsi(output)
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return emptyList()
+        val obj = runCatching { org.json.JSONObject(text.substring(start, end + 1)) }.getOrNull() ?: return emptyList()
+        val arr = obj.optJSONObject("command")?.optJSONObject("data")?.optJSONArray("models")
+        if (arr != null) {
+            val out = ArrayList<Model>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                val name = o.optString("label").ifBlank { o.optString("name") }.trim()
+                if (!validModel(id, name)) continue
+                if (out.none { it.id == id }) out += Model(id, name)
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return parseModels(obj.optString("response"))
+    }
+
+    /**
+     * Короткая причина, почему `agy models` не дал списка: без ANSI-кодов, без строки
+     * прогресса «Fetching available models…». Пусто — в выводе нет ничего, кроме прогресса.
+     */
+    fun modelsFailureNote(output: String): String {
+        val lines = stripAnsi(output).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }
+            .filterNot { it.startsWith("Fetching available models", ignoreCase = true) }.toList()
+        if (lines.isEmpty()) return ""
+        val err = lines.firstOrNull {
+            val l = it.lowercase()
+            l.startsWith("error") || l.contains("error:") || l.contains("denied") || l.contains("sign in") ||
+                l.contains("invalid") || l.contains("no models") || l.contains("failed") || l.contains("timeout")
+        } ?: lines.last()
+        return err.take(300)
     }
 
     /** Первая http(s)-ссылка в выводе (например, ссылка входа из `agy login --no-browser`). */

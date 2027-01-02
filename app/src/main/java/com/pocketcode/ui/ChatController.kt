@@ -4824,13 +4824,25 @@ class ChatController(
         agModelsBusy = true
         agModelsNote = ""
         scope.launch {
+            var timedOut = false
             val raw = runCatching {
                 agCliLock.withLock {
                     withContext(Dispatchers.IO) { runCatching { agEnsurePatch() } }
                     runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy models 2>&1", 90)
                 }
-            }.getOrDefault("")
-            agModelList = AntigravityCli.parseModels(raw)
+            }.onFailure { if (it is kotlinx.coroutines.TimeoutCancellationException) timedOut = true }.getOrDefault("")
+            var models = AntigravityCli.parseModels(raw)
+            // Текстовый вывод agy мог измениться или список не распознался — пробуем JSON
+            // (`agy --output-format json models`): там модели лежат готовым списком.
+            if (models.isEmpty() && raw.isNotBlank()) {
+                val json = runCatching {
+                    agCliLock.withLock {
+                        runFull(proxyEnv() + "export PATH=\"\$HOME/.local/bin:\$PATH\"; agy --output-format json models 2>/dev/null", 60)
+                    }
+                }.getOrDefault("")
+                models = AntigravityCli.parseModelsJson(json)
+            }
+            agModelList = models
             // Модель, сохранённая в чате раньше, могла исчезнуть из agy (другая версия или аккаунт):
             // сбрасываем её на модель по умолчанию, иначе agy отвечает «invalid model selection».
             val cur = agModel
@@ -4841,7 +4853,10 @@ class ChatController(
             }
             agModelsNote = when {
                 stale -> "Модель «$cur» не найдена в agy для этого аккаунта — сброшена на модель по умолчанию."
-                agModelList.isEmpty() -> raw.lines().firstOrNull { it.isNotBlank() }?.trim()?.take(300).orEmpty()
+                agModelList.isEmpty() && timedOut -> "agy models не ответил за 90 с: проверь VPN и сеть."
+                agModelList.isEmpty() -> AntigravityCli.modelsFailureNote(raw).ifEmpty {
+                    "agy models не вернул моделей. Проверь вход: Терминал → «Antigravity: войти», VPN и подписку."
+                }
                 else -> ""
             }
             agModelsBusy = false

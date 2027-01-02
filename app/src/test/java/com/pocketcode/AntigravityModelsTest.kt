@@ -29,6 +29,36 @@ class AntigravityModelsTest {
     }
 
     @Test
+    fun parsesSpacedColumnsAndAnsiCodes() {
+        val out = listOf(
+            "\u001B[32mFetching available models...\u001B[0m",
+            "gemini-4-neon-high      Gemini 4 Neon (High)",
+            "\u001B[2Kgemini-4-neon-low\tGemini 4 Neon (Low)\u001B[0m",
+        ).joinToString("\r\n")
+        val models = AntigravityCli.parseModels(out)
+        assertEquals(listOf("gemini-4-neon-high", "gemini-4-neon-low"), models.map { it.id })
+        assertEquals(listOf("Gemini 4 Neon (High)", "Gemini 4 Neon (Low)"), models.map { it.name })
+    }
+
+    @Test
+    fun parsesModelsFromJsonOutput() {
+        val json = """{"conversation_id":"","status":"SUCCESS","response":"gemini-4-neon-high\tGemini 4 Neon (High)\n","command":{"name":"models","data":{"models":[{"id":"gemini-4-neon-high","label":"Gemini 4 Neon (High)"}]}}}"""
+        val models = AntigravityCli.parseModelsJson(json)
+        assertEquals(listOf(AntigravityCli.Model("gemini-4-neon-high", "Gemini 4 Neon (High)")), models)
+        assertTrue(AntigravityCli.parseModelsJson("not json").isEmpty())
+        val responseOnly = """{"status":"SUCCESS","response":"gemini-4-neon-low\tGemini 4 Neon (Low)\n"}"""
+        assertEquals(listOf("gemini-4-neon-low"), AntigravityCli.parseModelsJson(responseOnly).map { it.id })
+    }
+
+    @Test
+    fun hidesProgressLineAndShowsRealError() {
+        val out = "Fetching available models...\nError: permission denied when loading model catalog\n"
+        assertEquals("Error: permission denied when loading model catalog", AntigravityCli.modelsFailureNote(out))
+        assertEquals("", AntigravityCli.modelsFailureNote("Fetching available models...\n"))
+        assertEquals("\u001B[31mError: no models available\u001B[0m".let { AntigravityCli.modelsFailureNote(it) }, "Error: no models available")
+    }
+
+    @Test
     fun keepsFirstOfDuplicates() {
         val out = "a-model\tFirst\na-model\tSecond\nb-model\tOther\n"
         assertEquals(
